@@ -11,6 +11,9 @@ config general 'general'
 	option watchdog_rss_limit_mb '68'
 	option watchdog_min_avail_mb '14'
 	option watchdog_cooldown_sec '300'
+	option ota_repo 'shige152/ac2100-side-router-openwrt'
+	option ota_source 'auto'
+	option ota_custom_base_url ''
 
 config subscription
 	option enabled '0'

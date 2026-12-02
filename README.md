@@ -9,6 +9,7 @@
     *   **纯 IPv4 防漏防绕过 DNS**：默认 `Fake-IP` + 二进制 `.mrs` 规则集；智能把命中非直连自定义规则的域名优先置顶走 `fake-ip`，其余国内域名直连绕过 `nftables`。
     *   **原子校验重载（`apply.sh`）**：保存前强制运行 `mihomo -t`，校验不通过绝不覆盖线上生效配置。
     *   **128MB 内存看门狗（`watchdog.sh`）**：连续两次超出 RSS 或低于可用内存阈值时自动冷却保护并重启 Nikki。
+    *   **GitHub 远端一键 OTA 热更新（`self-update.sh`）**：支持在 LuCI 网页直接检查并热更新插件，先校验 SHA256 与白名单路径，严格保留 `/etc/config/nikki_ac2100`，Mihomo 代理不断流。
 
 ---
 
@@ -65,10 +66,15 @@
 
 ---
 
-## 日常本地热更新插件
+## 日常热更新插件（推荐 GitHub 远端一键 OTA）
 
-以后修改了 `packages/luci-app-nikki-ac2100/` 下的页面、后端或合成脚本，无需等云端重新编固件，直接在 PowerShell 运行：
-
-```powershell
-.\scripts\deploy-plugin.ps1 -RouterIp 192.168.1.2
-```
+1. **云端 10 秒发版**：修改 `packages/luci-app-nikki-ac2100/**` 并推送到 `main` 后，GitHub Actions 的 `release-plugin.yml` 会在约 10 秒内自动打包 `luci-app-nikki-ac2100-latest.tar.gz` 与 `manifest.json`（含 SHA256），同步发布到：
+   *   GitHub Release 标签 `plugin-latest`
+   *   jsDelivr CDN 分支 `plugin-dist`（作为国内直连/兜底通道）
+   *   注意：仅改插件代码**不会**再触发 1 小时的大固件编译，只有修改 `firmware/**` 或手动触发才会重编完整固件。
+2. **路由器网页一键升级（无需开电脑或 SSH）**：
+   打开路由器后台 **服务 -> Nikki -> AC2100 旁路由**，点击 **“检查并热更新插件”** 即可一键下载校验并热更新，**节点与分流配置完整保留、科学上网不断流**。
+3. **本地 SSH 热部署备用通道**（写代码调试阶段未推 GitHub 前可用）：
+   ```powershell
+   .\scripts\deploy-plugin.ps1 -RouterIp 192.168.1.2
+   ```

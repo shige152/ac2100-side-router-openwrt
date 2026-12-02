@@ -21,6 +21,7 @@ define Build/Prepare/luci-app-nikki-ac2100
 		$(PKG_BUILD_DIR)/root/usr/share/rpcd/ucode/luci.nikki_ac2100
 	chmod 0644 \
 		$(PKG_BUILD_DIR)/root/etc/config/nikki_ac2100 \
+		$(PKG_BUILD_DIR)/root/usr/share/nikki-ac2100/version.json \
 		$(PKG_BUILD_DIR)/root/usr/share/luci/menu.d/luci-app-nikki-ac2100.json \
 		$(PKG_BUILD_DIR)/root/usr/share/rpcd/acl.d/luci-app-nikki-ac2100.json
 endef

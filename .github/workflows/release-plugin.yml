@@ -1,0 +1,77 @@
+name: Release AC2100 Plugin OTA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'packages/luci-app-nikki-ac2100/**'
+      - 'scripts/build-plugin-bundle.sh'
+      - '.github/workflows/release-plugin.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  release-plugin:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build plugin OTA tarball and manifest
+        shell: bash
+        run: |
+          chmod +x scripts/build-plugin-bundle.sh
+          ./scripts/build-plugin-bundle.sh dist "${GITHUB_SHA::7}"
+          cat dist/manifest.json
+
+      - name: Publish to plugin-latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          VERSION="$(jq -r '.version' dist/manifest.json)"
+          COMMIT="$(jq -r '.commit' dist/manifest.json)"
+          BUILT_AT="$(jq -r '.built_at' dist/manifest.json)"
+          SHA256="$(jq -r '.sha256' dist/manifest.json)"
+          NOTES="$(printf 'AC2100 Nikki Companion OTA Bundle\n\n- Version: `%s`\n- Commit: `%s`\n- Built At: `%s`\n- SHA256 (`luci-app-nikki-ac2100-latest.tar.gz`): `%s`\n' "$VERSION" "$COMMIT" "$BUILT_AT" "$SHA256")"
+
+          if gh release view plugin-latest >/dev/null 2>&1; then
+            gh release upload plugin-latest \
+              dist/manifest.json \
+              dist/luci-app-nikki-ac2100-latest.tar.gz \
+              --clobber
+            gh release edit plugin-latest \
+              --title "AC2100 Plugin Latest OTA" \
+              --notes "$NOTES"
+          else
+            gh release create plugin-latest \
+              dist/manifest.json \
+              dist/luci-app-nikki-ac2100-latest.tar.gz \
+              --target "${GITHUB_SHA}" \
+              --title "AC2100 Plugin Latest OTA" \
+              --notes "$NOTES"
+          fi
+
+      - name: Publish orphan plugin-dist branch for jsDelivr CDN
+        shell: bash
+        run: |
+          STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
+          cp dist/manifest.json dist/luci-app-nikki-ac2100-latest.tar.gz "$STAGE/"
+          cd "$STAGE"
+          git init -q
+          git checkout -q --orphan plugin-dist
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add manifest.json luci-app-nikki-ac2100-latest.tar.gz
+          git commit -q -m "chore: publish plugin OTA ${GITHUB_SHA::7}"
+          git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/plugin-dist
+
+      - name: Purge jsDelivr CDN cache (best-effort)
+        shell: bash
+        run: |
+          curl -fsS --max-time 10 "https://purge.jsdelivr.net/gh/${{ github.repository }}@plugin-dist/manifest.json" || true
+          curl -fsS --max-time 10 "https://purge.jsdelivr.net/gh/${{ github.repository }}@plugin-dist/luci-app-nikki-ac2100-latest.tar.gz" || true

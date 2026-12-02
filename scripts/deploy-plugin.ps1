@@ -46,6 +46,7 @@ try {
         "if [ ! -f /etc/config/nikki_ac2100 ] && [ -f /etc/config/nikki_ac2100.default ]; then mv /etc/config/nikki_ac2100.default /etc/config/nikki_ac2100; else rm -f /etc/config/nikki_ac2100.default; fi",
         "chmod 0755 /usr/libexec/nikki-ac2100/* /etc/init.d/nikki-ac2100-watchdog /usr/share/rpcd/ucode/luci.nikki_ac2100",
         "chmod 0644 /etc/config/nikki_ac2100 /usr/share/luci/menu.d/luci-app-nikki-ac2100.json /usr/share/rpcd/acl.d/luci-app-nikki-ac2100.json",
+        "if [ -f /usr/share/nikki-ac2100/version.json ]; then chmod 0644 /usr/share/nikki-ac2100/version.json; fi",
         "rm -f /tmp/luci-indexcache* && rm -rf /tmp/luci-modulecache",
         "/etc/init.d/rpcd restart",
         "/etc/init.d/nikki-ac2100-watchdog enable || true",

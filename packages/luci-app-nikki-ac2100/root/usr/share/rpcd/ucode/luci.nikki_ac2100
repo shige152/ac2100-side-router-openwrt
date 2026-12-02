@@ -76,12 +76,32 @@ function read_watchdog_tail() {
 	return join('\n', lines);
 }
 
+function read_plugin_version() {
+	const path = '/usr/share/nikki-ac2100/version.json';
+	const fallback = { version: '1.0.0', commit: 'local', built_at: '' };
+	if (!access(path, 'r')) {
+		return fallback;
+	}
+	try {
+		const obj = json(readfile(path) ?? '{}');
+		if (type(obj) == 'object') {
+			return {
+				version: obj.version ?? fallback.version,
+				commit: obj.commit ?? fallback.commit,
+				built_at: obj.built_at ?? '',
+			};
+		}
+	} catch (e) {}
+	return fallback;
+}
+
 const methods = {
 	status: {
 		call: function() {
 			const uci = cursor();
 			const mem = read_meminfo();
 			const mihomo = get_mihomo_mem();
+			const ver = read_plugin_version();
 			const nikki_enabled = (uci.get('nikki', 'config', 'enabled') == '1');
 			const profile_name = uci.get('nikki_ac2100', 'general', 'profile_name') ?? 'ac2100-merged.yaml';
 			const profile_path = `/etc/nikki/profiles/${profile_name}`;
@@ -107,6 +127,9 @@ const methods = {
 				nikki_enabled: nikki_enabled,
 				profile_exists: profile_exists,
 				api_port: api_port,
+				plugin_version: ver.version,
+				plugin_commit: ver.commit,
+				plugin_built_at: ver.built_at,
 				watchdog_log: read_watchdog_tail(),
 			};
 		}
@@ -145,6 +168,45 @@ const methods = {
 			const p = popen(cmd, 'r');
 			if (!p) {
 				return { ok: false, output: 'Failed to launch apply.sh' };
+			}
+			const out = trim(p.read('all') ?? '');
+			const rc = p.close();
+			return {
+				ok: (rc == 0),
+				output: out,
+			};
+		}
+	},
+	check_update: {
+		call: function() {
+			const p = popen('/usr/libexec/nikki-ac2100/self-update.sh check 2>&1', 'r');
+			if (!p) {
+				return { ok: false, error: 'Failed to launch self-update.sh check' };
+			}
+			const out = trim(p.read('all') ?? '');
+			p.close();
+			try {
+				const parsed = json(out);
+				if (type(parsed) == 'object') {
+					return parsed;
+				}
+			} catch (e) {}
+			return {
+				ok: false,
+				error: length(out) > 0 ? out : 'Invalid JSON output from self-update.sh check',
+			};
+		}
+	},
+	self_update: {
+		args: { force: false },
+		call: function(req) {
+			const force = (req.args?.force === true || req.args?.force === 1 || req.args?.force === '1');
+			const cmd = force
+				? '/usr/libexec/nikki-ac2100/self-update.sh update --async-restart --force 2>&1'
+				: '/usr/libexec/nikki-ac2100/self-update.sh update --async-restart 2>&1';
+			const p = popen(cmd, 'r');
+			if (!p) {
+				return { ok: false, output: 'Failed to launch self-update.sh update' };
 			}
 			const out = trim(p.read('all') ?? '');
 			const rc = p.close();

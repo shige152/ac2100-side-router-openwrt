@@ -26,6 +26,19 @@ const callApply = rpc.declare({
 	expect: { '': {} }
 });
 
+const callCheckUpdate = rpc.declare({
+	object: 'luci.nikki_ac2100',
+	method: 'check_update',
+	expect: { '': {} }
+});
+
+const callSelfUpdate = rpc.declare({
+	object: 'luci.nikki_ac2100',
+	method: 'self_update',
+	params: ['force'],
+	expect: { '': {} }
+});
+
 function kbToMb(kb) {
 	return ((kb || 0) / 1024).toFixed(1);
 }
@@ -35,6 +48,7 @@ function updateStatusDom(st) {
 	const rssEl = document.getElementById('ac2100-rss-val');
 	const zramEl = document.getElementById('ac2100-zram-val');
 	const nikkiEl = document.getElementById('ac2100-nikki-val');
+	const verEl = document.getElementById('ac2100-ver-val');
 	const logEl = document.getElementById('ac2100-watchdog-log');
 
 	if (memEl) {
@@ -62,6 +76,11 @@ function updateStatusDom(st) {
 		const active = !!(st.nikki_enabled && st.mihomo_pid);
 		nikkiEl.textContent = active ? '运行中 (已接管旁路由)' : (st.nikki_enabled ? '已启用但核心未运行' : '未启用');
 		nikkiEl.style.color = active ? '#2e7d32' : '#d9534f';
+	}
+	if (verEl) {
+		const ver = st.plugin_version || '1.0.0';
+		const commit = st.plugin_commit || 'local';
+		verEl.textContent = `v${ver} (${commit})`;
 	}
 	if (logEl) {
 		logEl.textContent = st.watchdog_log || '暂无看门狗日志记录';
@@ -119,6 +138,91 @@ return view.extend({
 		return this.runSaveAndApply(false);
 	},
 
+	runOtaUpdate: function (forceUpdate) {
+		ui.showModal('正在执行远端热更新', [
+			E('p', { 'class': 'spinning' }, '正在下载插件包、校验 SHA256 并热覆盖文件（配置将完整保留）...')
+		]);
+		return callSelfUpdate(!!forceUpdate)
+			.then(function (res) {
+				ui.hideModal();
+				if (res && res.ok) {
+					ui.addNotification(null, E('div', [
+						E('strong', '热更新成功，正在重载 rpcd 并在 2.5 秒后自动刷新页面...'),
+						E('pre', { 'style': 'margin-top:6px;max-height:180px;overflow:auto;' }, res.output || 'OK')
+					]), 'info');
+					setTimeout(function () { window.location.reload(); }, 2500);
+					return;
+				}
+				ui.showModal('远端热更新失败（原有文件未受影响）', [
+					E('pre', { 'style': 'max-height:320px;overflow:auto;background:#f7f7f7;padding:8px;' }, (res && res.output) || '未知错误'),
+					E('div', { 'class': 'right' }, [
+						E('button', { 'class': 'btn', 'click': ui.hideModal }, '关闭')
+					])
+				]);
+			})
+			.catch(function (err) {
+				ui.hideModal();
+				ui.addNotification(null, E('p', '热更新调用失败: ' + (err && err.message ? err.message : String(err))), 'error');
+			});
+	},
+
+	openUpdateModal: function () {
+		const self = this;
+		ui.showModal('正在检查远端更新', [
+			E('p', { 'class': 'spinning' }, '正在连接 GitHub / jsDelivr 读取插件 manifest.json...')
+		]);
+		return callCheckUpdate()
+			.then(function (res) {
+				ui.hideModal();
+				if (!res || !res.ok) {
+					ui.showModal('检查更新失败', [
+						E('p', '无法获取远端版本清单，可在下方设置切换 OTA 镜像源后保存再试：'),
+						E('pre', { 'style': 'background:#f7f7f7;padding:8px;' }, (res && res.error) || '请求失败'),
+						E('div', { 'class': 'right' }, [
+							E('button', { 'class': 'btn', 'click': ui.hideModal }, '关闭')
+						])
+					]);
+					return;
+				}
+				const hasUpdate = !!res.has_update;
+				ui.showModal(hasUpdate ? '发现插件新版本' : '当前已是最新版本', [
+					E('div', { 'class': 'table', 'style': 'margin-bottom:12px;' }, [
+						E('div', { 'class': 'tr' }, [
+							E('div', { 'class': 'td left', 'style': 'width:32%;font-weight:bold;' }, '当前安装版本'),
+							E('div', { 'class': 'td left' }, `v${res.current_version} (${res.current_commit})`)
+						]),
+						E('div', { 'class': 'tr' }, [
+							E('div', { 'class': 'td left', 'style': 'font-weight:bold;' }, '远端最新版本'),
+							E('div', { 'class': 'td left' }, `v${res.remote_version} (${res.remote_commit})`)
+						]),
+						E('div', { 'class': 'tr' }, [
+							E('div', { 'class': 'td left', 'style': 'font-weight:bold;' }, '构建时间 / 通道'),
+							E('div', { 'class': 'td left' }, `${res.remote_built_at || '-'} / ${res.source}`)
+						]),
+						E('div', { 'class': 'tr' }, [
+							E('div', { 'class': 'td left', 'style': 'font-weight:bold;' }, 'SHA256'),
+							E('div', { 'class': 'td left', 'style': 'font-family:monospace;font-size:12px;' }, res.sha256 ? `${res.sha256.slice(0, 16)}...` : '-')
+						])
+					]),
+					E('p', { 'style': 'color:#555;' }, '热更新仅替换插件代码与前端页面，不会覆盖 /etc/config/nikki_ac2100 中的节点与规则，且 Mihomo 代理不中断。'),
+					E('div', { 'class': 'right', 'style': 'display:flex;justify-content:flex-end;gap:8px;' }, [
+						E('button', {
+							'class': hasUpdate ? 'btn cbi-button cbi-button-apply' : 'btn cbi-button cbi-button-action',
+							'click': function () {
+								ui.hideModal();
+								return self.runOtaUpdate(!hasUpdate);
+							}
+						}, hasUpdate ? '立即在线热更新' : '强制重新覆盖'),
+						E('button', { 'class': 'btn', 'click': ui.hideModal }, '取消')
+					])
+				]);
+			})
+			.catch(function (err) {
+				ui.hideModal();
+				ui.addNotification(null, E('p', '检查更新异常: ' + (err && err.message ? err.message : String(err))), 'error');
+			});
+	},
+
 	render: function (data) {
 		const self = this;
 		const st = data[1] || {};
@@ -138,6 +242,12 @@ return view.extend({
 					E('div', { 'class': 'td left', 'id': 'ac2100-zram-val' }, '-'),
 					E('div', { 'class': 'td left', 'style': 'font-weight:bold;' }, 'Nikki 核心状态'),
 					E('div', { 'class': 'td left', 'id': 'ac2100-nikki-val' }, '-')
+				]),
+				E('div', { 'class': 'tr' }, [
+					E('div', { 'class': 'td left', 'style': 'font-weight:bold;' }, '插件版本 (OTA)'),
+					E('div', { 'class': 'td left', 'id': 'ac2100-ver-val' }, '-'),
+					E('div', { 'class': 'td left' }, ''),
+					E('div', { 'class': 'td left' }, '')
 				])
 			]),
 			E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:8px;' }, [
@@ -178,7 +288,11 @@ return view.extend({
 							window.open(url, '_blank');
 						});
 					}
-				}, '打开 Zashboard 面板')
+				}, '打开 Zashboard 面板'),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-action',
+					'click': function () { return self.openUpdateModal(); }
+				}, '检查并热更新插件')
 			])
 		]);
 
@@ -381,6 +495,24 @@ return view.extend({
 		o.depends('watchdog_enabled', '1');
 		o.datatype = 'uinteger';
 		o.default = '300';
+
+		o = s.option(form.ListValue, 'ota_source', '插件 OTA 更新通道');
+		o.value('auto', '自动 (GitHub 优先 + jsDelivr 兜底)');
+		o.value('github', 'GitHub Releases');
+		o.value('jsdelivr', 'jsDelivr CDN');
+		o.value('custom', '自定义镜像地址');
+		o.default = 'auto';
+		o.rmempty = false;
+		o.description = '修改 OTA 源后请先点击页面底部保存/应用，再点击“检查并热更新插件”。';
+
+		o = s.option(form.Value, 'ota_repo', 'GitHub 仓库 (owner/repo)');
+		o.default = 'shige152/ac2100-side-router-openwrt';
+		o.rmempty = false;
+
+		o = s.option(form.Value, 'ota_custom_base_url', '自定义 OTA 基础 URL');
+		o.depends('ota_source', 'custom');
+		o.placeholder = 'https://gh-proxy.com/https://github.com/shige152/ac2100-side-router-openwrt/releases/download/plugin-latest';
+		o.optional = true;
 
 		o = s.option(form.DummyValue, '_watchdog_log', '看门狗运行日志');
 		o.cfgvalue = function () {

@@ -3,13 +3,18 @@
 
 from __future__ import annotations
 
+import functools
+import hashlib
+import http.server
 import json
 import os
 import pathlib
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
+import threading
 import yaml
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -128,7 +133,10 @@ def check_workflow_yaml() -> None:
 	wf_path = REPO_ROOT / ".github/workflows/build-ac2100-immortalwrt.yml"
 	wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
 	assert wf["name"] == "Build AC2100 Side-Router ImmortalWrt"
-	assert "workflow_dispatch" in wf[True] or "workflow_dispatch" in wf.get("on", {})
+	wf_on = wf.get(True) or wf.get("on", {})
+	assert "workflow_dispatch" in wf_on
+	push_paths = wf_on["push"]["paths"]
+	assert "packages/**" not in push_paths, "Full firmware workflow must not trigger on packages/**"
 	steps = wf["jobs"]["build"]["steps"]
 	step_names = [s.get("name", "") for s in steps]
 	for expected in [
@@ -138,6 +146,21 @@ def check_workflow_yaml() -> None:
 		"Upload firmware artifacts",
 	]:
 		assert expected in step_names, f"Workflow missing step: {expected}"
+
+	rel_path = REPO_ROOT / ".github/workflows/release-plugin.yml"
+	rel = yaml.safe_load(rel_path.read_text(encoding="utf-8"))
+	assert rel["name"] == "Release AC2100 Plugin OTA"
+	rel_on = rel.get(True) or rel.get("on", {})
+	assert "workflow_dispatch" in rel_on
+	assert "packages/luci-app-nikki-ac2100/**" in rel_on["push"]["paths"]
+	assert rel["permissions"]["contents"] == "write"
+	rel_steps = [s.get("name", "") for s in rel["jobs"]["release-plugin"]["steps"]]
+	for expected in [
+		"Build plugin OTA tarball and manifest",
+		"Publish to plugin-latest GitHub Release",
+		"Publish orphan plugin-dist branch for jsDelivr CDN",
+	]:
+		assert expected in rel_steps, f"Plugin release workflow missing step: {expected}"
 
 
 def check_patch_immortalwrt_mock(bash_exe: str) -> None:
@@ -329,6 +352,145 @@ def check_synth_uc_and_uci_defaults() -> None:
 		assert expected in tune, f"99_z_ac2100_tune missing expected tuning: {expected}"
 
 
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+	def log_message(self, format: str, *args: object) -> None:
+		pass
+
+
+def _win_to_msys(path: pathlib.Path) -> str:
+	p = path.as_posix()
+	return re.sub(r"^([A-Za-z]):", lambda m: "/" + m.group(1).lower(), p)
+
+
+def check_ota_bundle_and_self_update(bash_exe: str) -> None:
+	builder = REPO_ROOT / "scripts/build-plugin-bundle.sh"
+	updater = REPO_ROOT / "packages/luci-app-nikki-ac2100/root/usr/libexec/nikki-ac2100/self-update.sh"
+
+	with tempfile.TemporaryDirectory() as tmp:
+		tmp_path = pathlib.Path(tmp)
+		dist_dir = tmp_path / "dist"
+		sandbox = tmp_path / "sandbox"
+		(sandbox / "etc/config").mkdir(parents=True)
+		sentinel_cfg = sandbox / "etc/config/nikki_ac2100"
+		sentinel_text = "config subscription 'user_keep'\n\toption url 'https://secret.example/sub'\n"
+		sentinel_cfg.write_text(sentinel_text, encoding="utf-8", newline="\n")
+
+		# 1. Build plugin OTA bundle
+		res_build = subprocess.run(
+			[bash_exe, builder.as_posix(), _win_to_msys(dist_dir), "abc1234"],
+			capture_output=True,
+			text=True,
+			check=False,
+		)
+		assert res_build.returncode == 0, f"build-plugin-bundle.sh failed:\n{res_build.stdout}\n{res_build.stderr}"
+
+		manifest_path = dist_dir / "manifest.json"
+		tarball_path = dist_dir / "luci-app-nikki-ac2100-latest.tar.gz"
+		assert manifest_path.is_file() and tarball_path.is_file()
+
+		manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+		assert manifest["commit"] == "abc1234"
+		assert re.fullmatch(r"[0-9a-f]{64}", manifest["sha256"])
+		actual_sha = hashlib.sha256(tarball_path.read_bytes()).hexdigest()
+		assert actual_sha == manifest["sha256"]
+
+		with tarfile.open(tarball_path, "r:gz") as tf:
+			names = [m.name for m in tf.getmembers()]
+		assert "usr/share/nikki-ac2100/version.json" in names
+		assert "www/luci-static/resources/view/nikki/ac2100.js" in names
+		assert not any("etc/config/" in n or "etc/uci-defaults/" in n for n in names)
+
+		handler = functools.partial(_QuietHandler, directory=str(dist_dir))
+		httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+		port = httpd.server_address[1]
+		thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+		thread.start()
+
+		try:
+			env = os.environ.copy()
+			env["AC2100_ROOT"] = _win_to_msys(sandbox)
+			env["AC2100_SKIP_SERVICES"] = "1"
+			env["AC2100_OTA_SOURCE"] = "custom"
+			env["AC2100_OTA_CUSTOM_URL"] = f"http://127.0.0.1:{port}"
+
+			# 2. Check update before install -> has_update=true
+			res_chk1 = subprocess.run(
+				[bash_exe, updater.as_posix(), "check"],
+				env=env,
+				capture_output=True,
+				text=True,
+				check=False,
+			)
+			assert res_chk1.returncode == 0, f"self-update check failed:\n{res_chk1.stdout}\n{res_chk1.stderr}"
+			chk1 = json.loads(res_chk1.stdout)
+			assert chk1["ok"] is True and chk1["has_update"] is True
+			assert chk1["remote_commit"] == "abc1234"
+			assert chk1["source"] == "custom"
+
+			# 3. Apply update into sandbox -> files extracted, config untouched
+			res_upd = subprocess.run(
+				[bash_exe, updater.as_posix(), "update"],
+				env=env,
+				capture_output=True,
+				text=True,
+				check=False,
+			)
+			assert res_upd.returncode == 0, f"self-update update failed:\n{res_upd.stdout}\n{res_upd.stderr}"
+			assert (sandbox / "www/luci-static/resources/view/nikki/ac2100.js").is_file()
+			ver_installed = json.loads((sandbox / "usr/share/nikki-ac2100/version.json").read_text(encoding="utf-8"))
+			assert ver_installed["commit"] == "abc1234"
+			assert sentinel_cfg.read_text(encoding="utf-8") == sentinel_text, "Live user UCI config was altered!"
+
+			# 4. Re-check update -> has_update=false
+			res_chk2 = subprocess.run(
+				[bash_exe, updater.as_posix(), "check"],
+				env=env,
+				capture_output=True,
+				text=True,
+				check=False,
+			)
+			assert res_chk2.returncode == 0
+			chk2 = json.loads(res_chk2.stdout)
+			assert chk2["has_update"] is False
+
+			# 5. Negative test 1: Tampered SHA256 must fail safely
+			bad_manifest = dict(manifest)
+			bad_manifest["sha256"] = "0" * 64
+			manifest_path.write_text(json.dumps(bad_manifest), encoding="utf-8", newline="\n")
+			res_bad_sha = subprocess.run(
+				[bash_exe, updater.as_posix(), "update", "--force"],
+				env=env,
+				capture_output=True,
+				text=True,
+				check=False,
+			)
+			assert res_bad_sha.returncode != 0, "Expected SHA256 mismatch to fail"
+			assert sentinel_cfg.read_text(encoding="utf-8") == sentinel_text
+
+			# 6. Negative test 2: Malicious tarball containing etc/config/ must be rejected even with valid SHA256
+			evil_stage = tmp_path / "evil"
+			(evil_stage / "etc/config").mkdir(parents=True)
+			(evil_stage / "etc/config/nikki_ac2100").write_text("hacked", encoding="utf-8", newline="\n")
+			with tarfile.open(tarball_path, "w:gz") as tf:
+				tf.add(evil_stage / "etc", arcname="etc")
+			evil_manifest = dict(manifest)
+			evil_manifest["sha256"] = hashlib.sha256(tarball_path.read_bytes()).hexdigest()
+			manifest_path.write_text(json.dumps(evil_manifest), encoding="utf-8", newline="\n")
+
+			res_evil = subprocess.run(
+				[bash_exe, updater.as_posix(), "update", "--force"],
+				env=env,
+				capture_output=True,
+				text=True,
+				check=False,
+			)
+			assert res_evil.returncode != 0, "Expected tarball with etc/config/ to be rejected"
+			assert sentinel_cfg.read_text(encoding="utf-8") == sentinel_text
+		finally:
+			httpd.shutdown()
+			httpd.server_close()
+
+
 def main() -> None:
 	bash_exe = find_git_bash()
 	check_ac2100_untouched_and_gitignored()
@@ -339,6 +501,7 @@ def main() -> None:
 	check_patch_immortalwrt_mock(bash_exe)
 	check_verify_build_mock(bash_exe)
 	check_synth_uc_and_uci_defaults()
+	check_ota_bundle_and_self_update(bash_exe)
 	print("ALL Phase 1 Python verification checks PASSED.")
 
 

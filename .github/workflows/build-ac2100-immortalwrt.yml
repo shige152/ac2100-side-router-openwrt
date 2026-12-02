@@ -18,7 +18,6 @@ on:
       - main
     paths:
       - 'firmware/**'
-      - 'packages/**'
       - '.github/workflows/build-ac2100-immortalwrt.yml'
 
 jobs:
@@ -67,6 +66,11 @@ jobs:
           chmod +x "${{ github.workspace }}/packages/luci-app-nikki-ac2100/root/etc/init.d/"*
           chmod +x "${{ github.workspace }}/packages/luci-app-nikki-ac2100/root/etc/uci-defaults/"*
           chmod +x "${{ github.workspace }}/packages/luci-app-nikki-ac2100/root/usr/share/rpcd/ucode/"*
+
+          PKG_VER="$(awk -F':=' '/^PKG_VERSION:=/{print $2; exit}' "${{ github.workspace }}/packages/luci-app-nikki-ac2100/Makefile" | tr -d '[:space:]')"
+          printf '{"version":"%s","commit":"%s","built_at":"%s"}\n' \
+            "${PKG_VER:-1.0.0}" "${GITHUB_SHA::7}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            > "${{ github.workspace }}/packages/luci-app-nikki-ac2100/root/usr/share/nikki-ac2100/version.json"
 
           cat "${{ github.workspace }}/firmware/feeds.conf.append" >> feeds.conf.default
           echo "src-link ac2100local ${{ github.workspace }}/packages" >> feeds.conf.default
