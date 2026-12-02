@@ -1,0 +1,14 @@
+{
+    "admin/services/nikki/ac2100": {
+        "title": "AC2100 旁路由",
+        "order": 15,
+        "action": {
+            "type": "view",
+            "path": "nikki/ac2100"
+        },
+        "depends": {
+            "acl": [ "luci-app-nikki-ac2100" ],
+            "uci": { "nikki_ac2100": true }
+        }
+    }
+}

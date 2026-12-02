@@ -1,0 +1,85 @@
+#!/bin/sh
+
+# Runs alphabetically after 99_firewall_nikki and 99_init_nikki on first boot.
+# Configures 128MB MT7621A pure IPv4 side-router defaults.
+
+. /lib/functions.sh
+
+# 1. Tune Nikki for 128MB RAM + pure IPv4 + Redirect/TProxy
+uci -q batch <<'EOF'
+set nikki.config.enabled='0'
+set nikki.config.profile='file:ac2100-merged.yaml'
+set nikki.config.test_profile='1'
+set nikki.procd.env_go_mem_limit='48MiB'
+set nikki.procd.env_go_max_procs='2'
+set nikki.procd.env_skip_system_ipv6_check='1'
+set nikki.procd.rlimit_nofile_soft='16384'
+set nikki.procd.rlimit_nofile_hard='16384'
+set nikki.mixin.ipv6='0'
+set nikki.mixin.dns_ipv6='0'
+set nikki.mixin.tun_enabled='0'
+set nikki.mixin.tun_stack='system'
+set nikki.mixin.api_listen='0.0.0.0:9090'
+set nikki.mixin.dns_listen='0.0.0.0:1053'
+set nikki.mixin.fake_ip_filter='0'
+set nikki.mixin.dns_nameserver='0'
+set nikki.mixin.dns_nameserver_policy='0'
+set nikki.mixin.rule='0'
+set nikki.mixin.rule_provider='0'
+set nikki.proxy.enabled='1'
+set nikki.proxy.tcp_mode='redirect'
+set nikki.proxy.udp_mode='tproxy'
+set nikki.proxy.ipv4_proxy='1'
+set nikki.proxy.ipv6_proxy='0'
+set nikki.proxy.ipv4_dns_hijack='1'
+set nikki.proxy.ipv6_dns_hijack='0'
+set nikki.proxy.bypass_china_mainland_ip='1'
+set nikki.proxy.bypass_china_mainland_ip6='0'
+set nikki.log.scheduled_clear='1'
+set nikki.log.scheduled_clear_size_limit='512'
+set nikki.log.scheduled_clear_size_limit_unit='KB'
+commit nikki
+EOF
+
+# 2. Tune ZRAM safety cushion (32MB compressed RAM, zero flash swap)
+if uci -q get system.@system[0] >/dev/null 2>&1; then
+	uci set system.@system[0].zram_size_mb='32'
+	uci commit system
+fi
+
+# 3. Default side-router LAN & DHCP settings (idempotent default 192.168.1.2 -> 192.168.1.1)
+uci -q batch <<'EOF'
+set network.lan.proto='static'
+set network.lan.ipaddr='192.168.1.2'
+set network.lan.netmask='255.255.255.0'
+set network.lan.gateway='192.168.1.1'
+delete network.lan.dns
+add_list network.lan.dns='223.5.5.5'
+add_list network.lan.dns='119.29.29.29'
+set dhcp.lan.ignore='1'
+set dhcp.lan.ra=''
+set dhcp.lan.dhcpv6=''
+set dhcp.lan.ndp=''
+commit network
+commit dhcp
+EOF
+
+tune_fw_zone() {
+	local cfg="$1"
+	local name=""
+	config_get name "$cfg" name
+	if [ "$name" = "lan" ]; then
+		uci set "firewall.${cfg}.masq=1"
+		uci set "firewall.${cfg}.mtu_fix=1"
+	fi
+}
+config_load firewall
+config_foreach tune_fw_zone zone
+uci commit firewall
+
+# 4. Pre-synthesize valid initial merged profile and enable watchdog
+mkdir -p /etc/nikki/profiles /etc/nikki/run/providers/proxy /etc/nikki/run/providers/rule /var/log/nikki
+/usr/libexec/nikki-ac2100/synth.uc --output /etc/nikki/profiles/ac2100-merged.yaml || true
+/etc/init.d/nikki-ac2100-watchdog enable 2>/dev/null || true
+
+exit 0

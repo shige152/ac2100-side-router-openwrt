@@ -1,0 +1,136 @@
+name: Build AC2100 Side-Router ImmortalWrt
+
+on:
+  workflow_dispatch:
+    inputs:
+      immortalwrt_branch:
+        description: 'ImmortalWrt branch to build'
+        required: false
+        default: 'openwrt-24.10'
+        type: string
+      clean_cache:
+        description: 'Skip ccache/dl reuse'
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - main
+    paths:
+      - 'firmware/**'
+      - 'packages/**'
+      - '.github/workflows/build-ac2100-immortalwrt.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Maximize runner disk space
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/lib/node_modules
+          sudo apt-get clean
+          df -h
+
+      - name: Install OpenWrt build dependencies
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf automake bc binutils bison build-essential bzip2 ccache clang \
+            cmake cpio curl device-tree-compiler ecj fastjar file flex g++ gawk \
+            gcc-multilib g++-multilib gettext git gperf jq libelf-dev libglib2.0-dev \
+            libgmp-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libreadline-dev \
+            libssl-dev libtool ninja-build patch pkgconf python3 python3-pyelftools \
+            python3-setuptools rsync squashfs-tools swig time unzip wget xz-utils \
+            zlib1g-dev zstd
+
+      - name: Clone ImmortalWrt source
+        shell: bash
+        run: |
+          BRANCH="${{ inputs.immortalwrt_branch || 'openwrt-24.10' }}"
+          git clone --single-branch --depth=1 -b "$BRANCH" \
+            https://github.com/immortalwrt/immortalwrt.git immortalwrt
+
+      - name: Prepare package permissions and feeds
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          chmod +x "${{ github.workspace }}/firmware/scripts/"*.sh
+          chmod +x "${{ github.workspace }}/packages/luci-app-nikki-ac2100/root/usr/libexec/nikki-ac2100/"*
+          chmod +x "${{ github.workspace }}/packages/luci-app-nikki-ac2100/root/etc/init.d/"*
+          chmod +x "${{ github.workspace }}/packages/luci-app-nikki-ac2100/root/etc/uci-defaults/"*
+          chmod +x "${{ github.workspace }}/packages/luci-app-nikki-ac2100/root/usr/share/rpcd/ucode/"*
+
+          cat "${{ github.workspace }}/firmware/feeds.conf.append" >> feeds.conf.default
+          echo "src-link ac2100local ${{ github.workspace }}/packages" >> feeds.conf.default
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply source-level side-router patches
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          "${{ github.workspace }}/firmware/scripts/patch-immortalwrt.sh" "$PWD"
+
+      - name: Generate and validate .config
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          cp "${{ github.workspace }}/firmware/configs/ac2100-side-router.config" .config
+          make defconfig
+
+          # Fail fast before spending build time if critical config invariants drifted
+          grep -q '^CONFIG_TARGET_ramips_mt7621_DEVICE_xiaomi_redmi-router-ac2100=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-nikki-ac2100=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-nikki=y$' .config
+          grep -q '^CONFIG_PACKAGE_nikki=y$' .config
+          grep -q '^CONFIG_PACKAGE_mihomo-meta=y$' .config
+          grep -q '^CONFIG_PACKAGE_zram-swap=y$' .config
+          ! grep -q '^CONFIG_PACKAGE_kmod-mt7603=y$' .config
+          ! grep -q '^CONFIG_PACKAGE_kmod-mt7615-firmware=y$' .config
+          ! grep -q '^CONFIG_PACKAGE_wpad-openssl=y$' .config
+
+      - name: Download package sources
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          make download -j8 || make download -j1 V=s
+
+      - name: Compile firmware
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          make -j"$(nproc)" || make -j1 V=s
+
+      - name: Verify firmware outputs and manifest
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          "${{ github.workspace }}/firmware/scripts/verify-build.sh" bin/targets/ramips/mt7621
+
+      - name: Collect build artifacts
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          mkdir -p "${{ github.workspace }}/release-artifacts"
+          cp bin/targets/ramips/mt7621/*xiaomi_redmi-router-ac2100-squashfs-kernel1.bin "${{ github.workspace }}/release-artifacts/"
+          cp bin/targets/ramips/mt7621/*xiaomi_redmi-router-ac2100-squashfs-rootfs0.bin "${{ github.workspace }}/release-artifacts/"
+          cp bin/targets/ramips/mt7621/*xiaomi_redmi-router-ac2100-squashfs-sysupgrade.bin "${{ github.workspace }}/release-artifacts/"
+          cp bin/targets/ramips/mt7621/*.manifest "${{ github.workspace }}/release-artifacts/"
+          cp bin/targets/ramips/mt7621/sha256sums "${{ github.workspace }}/release-artifacts/" || true
+          find bin/packages -type f -name 'luci-app-nikki-ac2100*.ipk' -exec cp {} "${{ github.workspace }}/release-artifacts/" \;
+          ls -lh "${{ github.workspace }}/release-artifacts"
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ac2100-immortalwrt-side-router
+          path: release-artifacts/
+          retention-days: 30

@@ -1,0 +1,18 @@
+{
+    "luci-app-nikki-ac2100": {
+        "description": "Grant access to AC2100 Nikki side-router companion procedures",
+        "read": {
+            "uci": [ "nikki_ac2100", "nikki" ],
+            "ubus": {
+                "luci.nikki_ac2100": [ "*" ]
+            },
+            "file": {
+                "/etc/nikki/profiles/*.yaml": [ "read" ],
+                "/var/log/nikki/ac2100-watchdog.log": [ "read" ]
+            }
+        },
+        "write": {
+            "uci": [ "nikki_ac2100" ]
+        }
+    }
+}

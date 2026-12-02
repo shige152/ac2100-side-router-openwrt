@@ -1,0 +1,159 @@
+#!/usr/bin/ucode
+
+'use strict';
+
+import { cursor } from 'uci';
+import { access, popen, readfile, unlink } from 'fs';
+
+function read_meminfo() {
+	const res = {
+		mem_total_kb: 0,
+		mem_avail_kb: 0,
+		swap_total_kb: 0,
+		swap_free_kb: 0,
+	};
+	const txt = readfile('/proc/meminfo');
+	if (!txt) {
+		return res;
+	}
+	for (let line in split(txt, '\n')) {
+		const m = match(line, /^([A-Za-z0-9_]+):\s+(\d+)/);
+		if (!m) continue;
+		const key = m[1];
+		const val = int(m[2]) ?? 0;
+		if (key == 'MemTotal') res.mem_total_kb = val;
+		else if (key == 'MemAvailable') res.mem_avail_kb = val;
+		else if (key == 'SwapTotal') res.swap_total_kb = val;
+		else if (key == 'SwapFree') res.swap_free_kb = val;
+	}
+	return res;
+}
+
+function get_mihomo_mem() {
+	let pid = null;
+	if (access('/var/run/nikki/nikki.pid', 'r')) {
+		const raw = trim(readfile('/var/run/nikki/nikki.pid') ?? '');
+		if (match(raw, /^\d+$/)) {
+			pid = int(raw);
+		}
+	}
+	if (!pid || !access(`/proc/${pid}/status`, 'r')) {
+		pid = null;
+		const p = popen('pidof mihomo 2>/dev/null', 'r');
+		if (p) {
+			const out = trim(p.read('all') ?? '');
+			p.close();
+			const first = split(out, /\s+/)[0];
+			if (first && match(first, /^\d+$/)) {
+				pid = int(first);
+			}
+		}
+	}
+	let rss_kb = 0;
+	if (pid && access(`/proc/${pid}/status`, 'r')) {
+		const st = readfile(`/proc/${pid}/status`) ?? '';
+		for (let line in split(st, '\n')) {
+			const m = match(line, /^VmRSS:\s+(\d+)/);
+			if (m) {
+				rss_kb = int(m[1]) ?? 0;
+				break;
+			}
+		}
+	}
+	return { pid: pid, rss_kb: rss_kb };
+}
+
+function read_watchdog_tail() {
+	const path = '/var/log/nikki/ac2100-watchdog.log';
+	if (!access(path, 'r')) {
+		return '';
+	}
+	const txt = readfile(path) ?? '';
+	const lines = split(trim(txt), '\n');
+	if (length(lines) > 40) {
+		return join('\n', slice(lines, length(lines) - 40));
+	}
+	return join('\n', lines);
+}
+
+const methods = {
+	status: {
+		call: function() {
+			const uci = cursor();
+			const mem = read_meminfo();
+			const mihomo = get_mihomo_mem();
+			const nikki_enabled = (uci.get('nikki', 'config', 'enabled') == '1');
+			const profile_name = uci.get('nikki_ac2100', 'general', 'profile_name') ?? 'ac2100-merged.yaml';
+			const profile_path = `/etc/nikki/profiles/${profile_name}`;
+			const profile_exists = !!access(profile_path, 'r');
+
+			const api_listen = uci.get('nikki', 'mixin', 'api_listen') ?? '0.0.0.0:9090';
+			const idx = rindex(api_listen, ':');
+			const api_port = (idx >= 0 && idx + 1 < length(api_listen))
+				? substr(api_listen, idx + 1)
+				: '9090';
+
+			const swap_used_kb = mem.swap_total_kb > mem.swap_free_kb
+				? (mem.swap_total_kb - mem.swap_free_kb)
+				: 0;
+
+			return {
+				mem_total_kb: mem.mem_total_kb,
+				mem_avail_kb: mem.mem_avail_kb,
+				swap_total_kb: mem.swap_total_kb,
+				swap_used_kb: swap_used_kb,
+				mihomo_pid: mihomo.pid,
+				mihomo_rss_kb: mihomo.rss_kb,
+				nikki_enabled: nikki_enabled,
+				profile_exists: profile_exists,
+				api_port: api_port,
+				watchdog_log: read_watchdog_tail(),
+			};
+		}
+	},
+	preview: {
+		call: function() {
+			const tmp_out = '/tmp/ac2100-preview.yaml';
+			const p = popen(`/usr/libexec/nikki-ac2100/synth.uc --output ${tmp_out} 2>&1`, 'r');
+			if (!p) {
+				return { ok: false, yaml: '', error: 'Failed to launch synth.uc' };
+			}
+			const err_out = trim(p.read('all') ?? '');
+			const rc = p.close();
+			let yaml = '';
+			let ok = (rc == 0 && access(tmp_out, 'r'));
+			if (ok) {
+				yaml = readfile(tmp_out) ?? '';
+			}
+			if (access(tmp_out, 'f')) {
+				unlink(tmp_out);
+			}
+			return {
+				ok: ok,
+				yaml: yaml,
+				error: ok ? '' : (length(err_out) > 0 ? err_out : 'Synthesis failed'),
+			};
+		}
+	},
+	apply: {
+		args: { enable: false },
+		call: function(req) {
+			const enable = (req.args?.enable === true || req.args?.enable === 1 || req.args?.enable === '1');
+			const cmd = enable
+				? '/usr/libexec/nikki-ac2100/apply.sh --enable 2>&1'
+				: '/usr/libexec/nikki-ac2100/apply.sh 2>&1';
+			const p = popen(cmd, 'r');
+			if (!p) {
+				return { ok: false, output: 'Failed to launch apply.sh' };
+			}
+			const out = trim(p.read('all') ?? '');
+			const rc = p.close();
+			return {
+				ok: (rc == 0),
+				output: out,
+			};
+		}
+	}
+};
+
+return { 'luci.nikki_ac2100': methods };

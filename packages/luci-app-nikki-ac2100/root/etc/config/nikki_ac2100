@@ -1,0 +1,44 @@
+config general 'general'
+	option enabled '1'
+	option profile_name 'ac2100-merged.yaml'
+	option adblock_enabled '0'
+	option rule_mirror 'jsdelivr'
+	option cn_bypass_fakeip '1'
+	option default_dns '223.5.5.5'
+	option fallback_dns '119.29.29.29'
+	option watchdog_enabled '1'
+	option watchdog_interval '60'
+	option watchdog_rss_limit_mb '68'
+	option watchdog_min_avail_mb '14'
+	option watchdog_cooldown_sec '300'
+
+config subscription
+	option enabled '0'
+	option name 'airport_1'
+	option url ''
+	option interval '86400'
+	option user_agent 'clash.meta'
+
+config node
+	option enabled '0'
+	option name 'my_socks5'
+	option kind 'socks5'
+	option server ''
+	option port '1080'
+	option username ''
+	option password ''
+	option udp '1'
+
+config node
+	option enabled '0'
+	option name 'my_vps'
+	option kind 'self_hosted'
+	option raw_yaml ''
+
+config rule
+	option enabled '0'
+	option rule_type 'DOMAIN-SUFFIX'
+	option matcher 'example.com'
+	option target '代理选择'
+	option no_resolve '0'
+	option comment '示例规则'

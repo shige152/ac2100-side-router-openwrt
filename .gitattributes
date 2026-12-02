@@ -1,0 +1,14 @@
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.uc text eol=lf
+*.ut text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.config text eol=lf
+Makefile text eol=lf
+packages/**/root/** text eol=lf
+
+*.ps1 text eol=crlf

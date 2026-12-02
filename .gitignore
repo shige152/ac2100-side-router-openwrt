@@ -1,0 +1,19 @@
+# Private router flash backups & stock firmware (do NOT push to GitHub; full.bin > 100MB, eeprom.bin is device-specific)
+ac2100/
+
+# Build & packaging outputs
+build/
+dist/
+tmp/
+*.bin
+*.ipk
+*.log
+*.tmp
+
+# OS / Python / Editor artifacts
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+*.pyo
+.vscode/
