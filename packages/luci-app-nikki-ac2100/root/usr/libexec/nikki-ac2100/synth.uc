@@ -143,7 +143,7 @@ if (length(bootstrap_dns) == 0) {
 
 const mirror_base = (rule_mirror == 'github')
 	? 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo'
-	: 'https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo';
+	: 'https://fastly.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo';
 
 // 1. Airport subscriptions -> proxy-providers
 const proxy_providers = {};

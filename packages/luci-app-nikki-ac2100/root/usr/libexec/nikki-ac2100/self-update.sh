@@ -97,7 +97,8 @@ OTA_SOURCE="$(get_uci_or_env "${AC2100_OTA_SOURCE:-}" "ota_source" "auto")"
 OTA_CUSTOM_URL="$(get_uci_or_env "${AC2100_OTA_CUSTOM_URL:-}" "ota_custom_base_url" "")"
 
 GITHUB_BASE="https://github.com/${OTA_REPO}/releases/download/plugin-latest"
-JSDELIVR_BASE="https://cdn.jsdelivr.net/gh/${OTA_REPO}@plugin-dist"
+JSDELIVR_BASE="https://fastly.jsdelivr.net/gh/${OTA_REPO}@plugin-dist"
+JSDELIVR_FALLBACK_BASE="https://gcore.jsdelivr.net/gh/${OTA_REPO}@plugin-dist"
 
 MANIFEST_FILE="${WORK_DIR}/manifest.json"
 ACTIVE_SOURCE=""
@@ -122,7 +123,8 @@ resolve_and_fetch_manifest() {
 			try_fetch_manifest "github" "$GITHUB_BASE" 8 25 || return 1
 			;;
 		jsdelivr)
-			try_fetch_manifest "jsdelivr" "$JSDELIVR_BASE" 8 25 || return 1
+			try_fetch_manifest "jsdelivr" "$JSDELIVR_BASE" 8 25 || \
+				try_fetch_manifest "jsdelivr" "$JSDELIVR_FALLBACK_BASE" 8 25 || return 1
 			;;
 		custom)
 			if [ -z "$OTA_CUSTOM_URL" ]; then
@@ -132,7 +134,8 @@ resolve_and_fetch_manifest() {
 			;;
 		auto)
 			if ! try_fetch_manifest "github" "$GITHUB_BASE" 6 20; then
-				try_fetch_manifest "jsdelivr" "$JSDELIVR_BASE" 8 30 || return 1
+				try_fetch_manifest "jsdelivr" "$JSDELIVR_BASE" 8 30 || \
+					try_fetch_manifest "jsdelivr" "$JSDELIVR_FALLBACK_BASE" 8 30 || return 1
 			fi
 			;;
 		*)

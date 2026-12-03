@@ -61,7 +61,7 @@ def check_lf_endings() -> None:
 		if not path.is_file():
 			continue
 		rel = path.relative_to(REPO_ROOT).as_posix()
-		if rel.startswith("ac2100/") or rel.startswith(".git/") or "__pycache__" in rel:
+		if rel.startswith(("ac2100/", ".git/", "dist/", "build/", "tmp/")) or "__pycache__" in rel:
 			continue
 		if path.suffix == ".ps1":
 			continue
