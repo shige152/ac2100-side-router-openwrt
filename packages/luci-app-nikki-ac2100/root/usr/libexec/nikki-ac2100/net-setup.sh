@@ -1,5 +1,5 @@
 #!/bin/sh
-set -eu
+set -e
 
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
 	echo "Usage: $0 <lan_ip> <gateway_ip> [netmask]" >&2
