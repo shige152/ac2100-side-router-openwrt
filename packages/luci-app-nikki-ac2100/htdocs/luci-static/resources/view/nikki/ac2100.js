@@ -39,6 +39,13 @@ const callSelfUpdate = rpc.declare({
 	expect: { '': {} }
 });
 
+const callUciCommit = rpc.declare({
+	object: 'uci',
+	method: 'commit',
+	params: ['config'],
+	reject: true
+});
+
 function kbToMb(kb) {
 	return ((kb || 0) / 1024).toFixed(1);
 }
@@ -103,7 +110,7 @@ return view.extend({
 
 		return self.handleSave(null)
 			.then(function () {
-				return uci.apply();
+				return callUciCommit('nikki_ac2100');
 			})
 			.then(function () {
 				if (ui.changes && typeof ui.changes.setIndicator === 'function') {

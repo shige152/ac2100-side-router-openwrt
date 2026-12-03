@@ -169,6 +169,7 @@ uci.foreach('nikki_ac2100', 'subscription', (sec) => {
 		url: url,
 		path: `./providers/proxy/${key}.yaml`,
 		interval: interval > 0 ? interval : 86400,
+		proxy: 'DIRECT',
 		header: {
 			'User-Agent': [ length(ua) > 0 ? ua : 'clash.meta' ],
 		},
@@ -276,6 +277,7 @@ const rule_providers = {
 		url: `${mirror_base}/geosite/private.mrs`,
 		path: './providers/rule/geosite_private.mrs',
 		interval: 86400,
+		proxy: 'DIRECT',
 	},
 	geosite_cn: {
 		type: 'http',
@@ -284,6 +286,7 @@ const rule_providers = {
 		url: `${mirror_base}/geosite/cn.mrs`,
 		path: './providers/rule/geosite_cn.mrs',
 		interval: 86400,
+		proxy: 'DIRECT',
 	},
 	geoip_cn: {
 		type: 'http',
@@ -292,6 +295,7 @@ const rule_providers = {
 		url: `${mirror_base}/geoip/cn.mrs`,
 		path: './providers/rule/geoip_cn.mrs',
 		interval: 86400,
+		proxy: 'DIRECT',
 	},
 };
 
@@ -303,6 +307,7 @@ if (adblock_enabled) {
 		url: `${mirror_base}/geosite/category-ads-all.mrs`,
 		path: './providers/rule/geosite_ads.mrs',
 		interval: 86400,
+		proxy: 'DIRECT',
 	};
 }
 

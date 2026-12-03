@@ -346,6 +346,7 @@ def check_synth_uc_and_uci_defaults() -> None:
 		"set nikki.mixin.tun_stack='system'",
 		"set nikki.proxy.tcp_mode='redirect'",
 		"set nikki.proxy.udp_mode='tproxy'",
+		"set nikki.proxy.router_proxy='0'",
 		"set nikki.proxy.ipv6_proxy='0'",
 		"zram_size_mb='32'",
 	]:
