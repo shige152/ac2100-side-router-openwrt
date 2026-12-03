@@ -57,6 +57,9 @@ tune_fw_zone() {
 }
 config_load firewall
 config_foreach tune_fw_zone zone
+uci set firewall.@defaults[0].flow_offloading='0'
+uci set firewall.@defaults[0].flow_offloading_hw='0'
+uci set firewall.@defaults[0].fullcone='0'
 uci commit firewall
 
 /etc/init.d/network reload
