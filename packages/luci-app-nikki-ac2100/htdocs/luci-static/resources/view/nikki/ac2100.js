@@ -3,6 +3,7 @@
 'require form';
 'require uci';
 'require rpc';
+'require request';
 'require ui';
 'require poll';
 'require tools.nikki as nikki';
@@ -39,12 +40,20 @@ const callSelfUpdate = rpc.declare({
 	expect: { '': {} }
 });
 
-const callUciCommit = rpc.declare({
-	object: 'uci',
-	method: 'commit',
-	params: ['config'],
-	reject: true
-});
+function applyUciChangesUnchecked() {
+	return request.request(L.url('admin/uci', 'apply_unchecked'), {
+		method: 'post',
+		query: {
+			sid: L.env.sessionid,
+			token: L.env.token
+		}
+	}).then(function (r) {
+		if (r.status === 200 || r.status === 204) {
+			return;
+		}
+		throw new Error('UCI 提交失败 (HTTP ' + r.status + '): ' + (r.responseText || r.statusText || ''));
+	});
+}
 
 function kbToMb(kb) {
 	return ((kb || 0) / 1024).toFixed(1);
@@ -110,7 +119,7 @@ return view.extend({
 
 		return self.handleSave(null)
 			.then(function () {
-				return callUciCommit('nikki_ac2100');
+				return applyUciChangesUnchecked();
 			})
 			.then(function () {
 				if (ui.changes && typeof ui.changes.setIndicator === 'function') {
