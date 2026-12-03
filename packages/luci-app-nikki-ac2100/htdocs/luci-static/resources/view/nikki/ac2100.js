@@ -524,6 +524,35 @@ return view.extend({
 		// 4. General & 128MB Watchdog
 		s = m.section(form.NamedSection, 'general', 'general', '旁路由策略与 128MB 内存看门狗');
 
+		o = s.option(form.ListValue, 'route_mode', '分流模式');
+		o.value('bypass_cn', '绕过大陆 (国内直连，海外兜底走代理)');
+		o.value('whitelist', '白名单代理 (仅代理勾选规则集 + 自定义规则，其余全直连)');
+		o.default = 'bypass_cn';
+		o.rmempty = false;
+		o.description = '白名单模式下未命中的一切国内/海外域名均真实 DNS 解析并原生直连，且跳过加载 geosite/geoip_cn，128MB 内存更充裕。';
+
+		o = s.option(form.MultiValue, 'proxy_rulesets', '按需勾选代理规则集 (.mrs)');
+		o.optional = true;
+		o.rmempty = true;
+		o.display_size = 6;
+		o.placeholder = '点击按需勾选（如 Google 全家桶、海外 AI 等）';
+		o.value('google', 'Google 全家桶 (Search / Play / YouTube / Gemini / FCM)');
+		o.value('youtube', 'YouTube (单独媒体/视频域名)');
+		o.value('ai', '海外 AI 合集 (OpenAI / Claude / Gemini 等)');
+		o.value('openai', 'OpenAI / ChatGPT');
+		o.value('anthropic', 'Anthropic / Claude');
+		o.value('github', 'GitHub');
+		o.value('telegram', 'Telegram (域名 + IP 段)');
+		o.value('twitter', 'X / Twitter');
+		o.value('discord', 'Discord');
+		o.value('netflix', 'Netflix');
+		o.value('spotify', 'Spotify');
+		o.value('tiktok', 'TikTok');
+		o.value('microsoft', 'Microsoft (微软全家桶)');
+		o.value('apple', 'Apple (苹果全家桶)');
+		o.value('steam', 'Steam');
+		o.description = '来自长期维护的 MetaCubeX/meta-rules-dat 官方二进制 .mrs 规则集（同步自 v2fly/domain-list-community，内存极省）。白名单模式下仅勾选服务与自定义规则走代理；绕过大陆模式下勾选服务会优先强制走代理。';
+
 		o = s.option(form.Flag, 'adblock_enabled', '启用轻量广告拦截 (.mrs)');
 		o.default = '0';
 		o.rmempty = false;
@@ -536,6 +565,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.Flag, 'cn_bypass_fakeip', '国内域名跳过 Fake-IP 直连绕过');
+		o.depends('route_mode', 'bypass_cn');
 		o.default = '1';
 		o.rmempty = false;
 		o.description = '国内域名解析真实 IP 并由 nftables 提前直连绕过 Mihomo，保护千兆内网速率与 CPU。';

@@ -127,10 +127,50 @@ function make_unique_name(name, used_names) {
 	return unique;
 }
 
+const PRESET_RULESETS = {
+	google: { geosite: 'google', geoip: 'google' },
+	youtube: { geosite: 'youtube' },
+	ai: { geosite: 'category-ai-!cn' },
+	openai: { geosite: 'openai' },
+	anthropic: { geosite: 'anthropic' },
+	github: { geosite: 'github' },
+	telegram: { geosite: 'telegram', geoip: 'telegram' },
+	twitter: { geosite: 'twitter' },
+	discord: { geosite: 'discord' },
+	netflix: { geosite: 'netflix' },
+	spotify: { geosite: 'spotify' },
+	tiktok: { geosite: 'tiktok' },
+	microsoft: { geosite: 'microsoft' },
+	apple: { geosite: 'apple' },
+	steam: { geosite: 'steam' },
+};
+
+function normalize_preset_list(raw) {
+	const items = (type(raw) == 'array')
+		? raw
+		: ((raw != null && trim(sprintf('%s', raw)) != '')
+			? split(replace(trim(sprintf('%s', raw)), /[, \t\r\n]+/g, ' '), ' ')
+			: []);
+	const out = [];
+	const seen = {};
+	for (let raw_item in items) {
+		const k = trim(sprintf('%s', raw_item ?? ''));
+		if (length(k) == 0 || !PRESET_RULESETS[k] || seen[k]) {
+			continue;
+		}
+		seen[k] = true;
+		push(out, k);
+	}
+	return out;
+}
+
 const opts = parse_args(ARGV);
 const uci = opts.config_dir ? cursor(opts.config_dir) : cursor();
 
 const rule_mirror = uci.get('nikki_ac2100', 'general', 'rule_mirror') ?? 'jsdelivr';
+const route_mode_raw = trim(uci.get('nikki_ac2100', 'general', 'route_mode') ?? 'bypass_cn');
+const route_mode = (route_mode_raw == 'whitelist') ? 'whitelist' : 'bypass_cn';
+const selected_presets = normalize_preset_list(uci.get('nikki_ac2100', 'general', 'proxy_rulesets'));
 const adblock_enabled = uci_bool(uci.get('nikki_ac2100', 'general', 'adblock_enabled'), false);
 const cn_bypass_fakeip = uci_bool(uci.get('nikki_ac2100', 'general', 'cn_bypass_fakeip'), true);
 const default_dns = trim(uci.get('nikki_ac2100', 'general', 'default_dns') ?? '223.5.5.5');
@@ -252,7 +292,9 @@ uci.foreach('nikki_ac2100', 'node', (sec) => {
 // 3. Collect custom rules & smart Fake-IP overrides first so unused empty groups stay hidden
 const custom_rules = [];
 const custom_fakeip_overrides = [];
+const custom_direct_realip_overrides = [];
 const seen_fakeip = {};
+const seen_direct_realip = {};
 const referenced_targets = {};
 const domain_rule_types = {
 	'DOMAIN': true,
@@ -278,11 +320,19 @@ uci.foreach('nikki_ac2100', 'rule', (sec) => {
 	push(custom_rules, line);
 	referenced_targets[target] = true;
 
-	if (domain_rule_types[rtype] && target != 'DIRECT') {
-		const f_rule = `${rtype},${matcher},fake-ip`;
-		if (!seen_fakeip[f_rule]) {
-			seen_fakeip[f_rule] = true;
-			push(custom_fakeip_overrides, f_rule);
+	if (domain_rule_types[rtype]) {
+		if (target == 'DIRECT') {
+			const r_rule = `${rtype},${matcher},real-ip`;
+			if (!seen_direct_realip[r_rule]) {
+				seen_direct_realip[r_rule] = true;
+				push(custom_direct_realip_overrides, r_rule);
+			}
+		} else {
+			const f_rule = `${rtype},${matcher},fake-ip`;
+			if (!seen_fakeip[f_rule]) {
+				seen_fakeip[f_rule] = true;
+				push(custom_fakeip_overrides, f_rule);
+			}
 		}
 	}
 });
@@ -355,7 +405,10 @@ const rule_providers = {
 		interval: 86400,
 		proxy: rule_proxy,
 	},
-	geosite_cn: {
+};
+
+if (route_mode == 'bypass_cn') {
+	rule_providers.geosite_cn = {
 		type: 'http',
 		behavior: 'domain',
 		format: 'mrs',
@@ -363,8 +416,8 @@ const rule_providers = {
 		path: './providers/rule/geosite_cn.mrs',
 		interval: 86400,
 		proxy: rule_proxy,
-	},
-	geoip_cn: {
+	};
+	rule_providers.geoip_cn = {
 		type: 'http',
 		behavior: 'ipcidr',
 		format: 'mrs',
@@ -372,8 +425,8 @@ const rule_providers = {
 		path: './providers/rule/geoip_cn.mrs',
 		interval: 86400,
 		proxy: rule_proxy,
-	},
-};
+	};
+}
 
 if (adblock_enabled) {
 	rule_providers.geosite_ads = {
@@ -385,6 +438,30 @@ if (adblock_enabled) {
 		interval: 86400,
 		proxy: rule_proxy,
 	};
+}
+
+for (let key in selected_presets) {
+	const spec = PRESET_RULESETS[key];
+	rule_providers[`geosite_${key}`] = {
+		type: 'http',
+		behavior: 'domain',
+		format: 'mrs',
+		url: `${mirror_base}/geosite/${spec.geosite}.mrs`,
+		path: `./providers/rule/geosite_${key}.mrs`,
+		interval: 86400,
+		proxy: rule_proxy,
+	};
+	if (spec.geoip) {
+		rule_providers[`geoip_${key}`] = {
+			type: 'http',
+			behavior: 'ipcidr',
+			format: 'mrs',
+			url: `${mirror_base}/geoip/${spec.geoip}.mrs`,
+			path: `./providers/rule/geoip_${key}.mrs`,
+			interval: 86400,
+			proxy: rule_proxy,
+		};
+	}
 }
 
 const fake_ip_filter = [
@@ -400,13 +477,23 @@ const fake_ip_filter = [
 	'RULE-SET,geosite_private,real-ip',
 ];
 
+for (let ov in custom_direct_realip_overrides) {
+	push(fake_ip_filter, ov);
+}
 for (let ov in custom_fakeip_overrides) {
 	push(fake_ip_filter, ov);
 }
-if (cn_bypass_fakeip) {
-	push(fake_ip_filter, 'RULE-SET,geosite_cn,real-ip');
+for (let key in selected_presets) {
+	push(fake_ip_filter, `RULE-SET,geosite_${key},fake-ip`);
 }
-push(fake_ip_filter, 'MATCH,fake-ip');
+if (route_mode == 'whitelist') {
+	push(fake_ip_filter, 'MATCH,real-ip');
+} else {
+	if (cn_bypass_fakeip) {
+		push(fake_ip_filter, 'RULE-SET,geosite_cn,real-ip');
+	}
+	push(fake_ip_filter, 'MATCH,fake-ip');
+}
 
 const rules = [];
 for (let r in custom_rules) {
@@ -416,10 +503,24 @@ if (adblock_enabled) {
 	push(rules, 'RULE-SET,geosite_ads,广告拦截');
 }
 push(rules, 'RULE-SET,geosite_private,DIRECT');
-push(rules, 'RULE-SET,geosite_cn,DIRECT');
-push(rules, 'RULE-SET,geoip_cn,DIRECT');
-push(rules, 'AND,((NETWORK,UDP),(DST-PORT,443)),REJECT');
-push(rules, 'MATCH,代理选择');
+for (let key in selected_presets) {
+	const spec = PRESET_RULESETS[key];
+	if (route_mode == 'whitelist') {
+		push(rules, `AND,((NETWORK,UDP),(DST-PORT,443),(RULE-SET,geosite_${key})),REJECT`);
+	}
+	push(rules, `RULE-SET,geosite_${key},代理选择`);
+	if (spec.geoip) {
+		push(rules, `RULE-SET,geoip_${key},代理选择,no-resolve`);
+	}
+}
+if (route_mode == 'whitelist') {
+	push(rules, 'MATCH,DIRECT');
+} else {
+	push(rules, 'RULE-SET,geosite_cn,DIRECT');
+	push(rules, 'RULE-SET,geoip_cn,DIRECT');
+	push(rules, 'AND,((NETWORK,UDP),(DST-PORT,443)),REJECT');
+	push(rules, 'MATCH,代理选择');
+}
 
 // 6. Final Mihomo profile structure (pure IPv4 side-router, no TUN)
 const profile = {

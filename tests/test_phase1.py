@@ -323,10 +323,18 @@ def check_synth_uc_and_uci_defaults() -> None:
 		"sniffer",
 		"direct-nameserver",
 		"fake-ip-filter-mode",
+		"route_mode",
+		"proxy_rulesets",
+		"PRESET_RULESETS",
+		"category-ai-!cn",
 		"RULE-SET,geosite_private,real-ip",
+		"RULE-SET,geosite_${key},fake-ip",
+		"MATCH,real-ip",
 		"RULE-SET,geosite_cn,real-ip",
 		"MATCH,fake-ip",
 		"RULE-SET,geosite_private,DIRECT",
+		"AND,((NETWORK,UDP),(DST-PORT,443),(RULE-SET,geosite_${key})),REJECT",
+		"MATCH,DIRECT",
 		"RULE-SET,geosite_cn,DIRECT",
 		"RULE-SET,geoip_cn,DIRECT",
 		"AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
@@ -340,6 +348,11 @@ def check_synth_uc_and_uci_defaults() -> None:
 	idx_cn = synth.index("RULE-SET,geosite_cn,real-ip")
 	idx_match = synth.index("MATCH,fake-ip")
 	assert idx_ov < idx_cn < idx_match, "fake-ip-filter priority ordering in synth.uc is wrong"
+
+	js_path = REPO_ROOT / "packages/luci-app-nikki-ac2100/htdocs/luci-static/resources/view/nikki/ac2100.js"
+	js = js_path.read_text(encoding="utf-8")
+	for token in ["route_mode", "proxy_rulesets", "whitelist", "'google'"]:
+		assert token in js, f"ac2100.js missing expected token: {token}"
 
 	# Ensure 99_z_ac2100_tune enforces tun_stack='system', ipv6='0', and GOMEMLIMIT
 	tune_path = REPO_ROOT / "packages/luci-app-nikki-ac2100/root/etc/uci-defaults/99_z_ac2100_tune"

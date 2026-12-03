@@ -1,6 +1,7 @@
 config general 'general'
 	option enabled '1'
 	option profile_name 'ac2100-merged.yaml'
+	option route_mode 'bypass_cn'
 	option adblock_enabled '0'
 	option rule_mirror 'jsdelivr'
 	option cn_bypass_fakeip '1'
