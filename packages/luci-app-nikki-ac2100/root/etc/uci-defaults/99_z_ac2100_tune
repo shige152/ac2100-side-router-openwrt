@@ -78,6 +78,14 @@ config_load firewall
 config_foreach tune_fw_zone zone
 uci commit firewall
 
+mkdir -p /etc/sysctl.d
+cat <<'EOF' > /etc/sysctl.d/99-ac2100-side-router.conf
+net.ipv4.conf.all.send_redirects=0
+net.ipv4.conf.default.send_redirects=0
+net.ipv4.conf.br-lan.send_redirects=0
+EOF
+sysctl -w net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.default.send_redirects=0 net.ipv4.conf.br-lan.send_redirects=0 >/dev/null 2>&1 || true
+
 # 4. Pre-synthesize valid initial merged profile and enable watchdog
 mkdir -p /etc/nikki/profiles /etc/nikki/run/providers/proxy /etc/nikki/run/providers/rule /var/log/nikki
 /usr/libexec/nikki-ac2100/synth.uc --output /etc/nikki/profiles/ac2100-merged.yaml || true

@@ -7,6 +7,14 @@ USE_PROCD=1
 PROG="/usr/libexec/nikki-ac2100/watchdog.sh"
 
 start_service() {
+	mkdir -p /etc/sysctl.d
+	cat <<'EOF' > /etc/sysctl.d/99-ac2100-side-router.conf
+net.ipv4.conf.all.send_redirects=0
+net.ipv4.conf.default.send_redirects=0
+net.ipv4.conf.br-lan.send_redirects=0
+EOF
+	sysctl -w net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.default.send_redirects=0 net.ipv4.conf.br-lan.send_redirects=0 >/dev/null 2>&1 || true
+
 	config_load nikki_ac2100
 	local enabled
 	config_get_bool enabled "general" "watchdog_enabled" 1

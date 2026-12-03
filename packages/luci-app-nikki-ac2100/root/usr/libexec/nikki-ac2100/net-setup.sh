@@ -60,6 +60,13 @@ config_foreach tune_fw_zone zone
 uci commit firewall
 
 /etc/init.d/network reload
+mkdir -p /etc/sysctl.d
+cat <<'EOF' > /etc/sysctl.d/99-ac2100-side-router.conf
+net.ipv4.conf.all.send_redirects=0
+net.ipv4.conf.default.send_redirects=0
+net.ipv4.conf.br-lan.send_redirects=0
+EOF
+sysctl -w net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.default.send_redirects=0 net.ipv4.conf.br-lan.send_redirects=0 >/dev/null 2>&1 || true
 /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 /etc/init.d/firewall reload >/dev/null 2>&1 || true
 
