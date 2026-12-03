@@ -174,7 +174,7 @@ uci.foreach('nikki_ac2100', 'subscription', (sec) => {
 			'User-Agent': [ length(ua) > 0 ? ua : 'clash.meta' ],
 		},
 		'health-check': {
-			enable: true,
+			enable: false,
 			url: 'https://www.gstatic.com/generate_204',
 			interval: 600,
 		},
