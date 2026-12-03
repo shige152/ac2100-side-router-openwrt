@@ -131,9 +131,12 @@ return view.extend({
 				ui.hideModal();
 				if (res && res.ok) {
 					ui.addNotification(null, E('div', [
-						E('strong', '配置已通过 mihomo -t 校验并生效'),
+						E('strong', '配置已通过 mihomo -t 校验并保存（Nikki 后台热重载中）'),
 						E('pre', { 'style': 'margin-top:6px;max-height:220px;overflow:auto;' }, res.output || 'OK')
 					]), 'info');
+					setTimeout(function () {
+						L.resolveDefault(callStatus(), {}).then(updateStatusDom);
+					}, 5000);
 					return L.resolveDefault(callStatus(), {}).then(updateStatusDom);
 				}
 				ui.showModal('配置校验失败（已保留原有生效配置）', [

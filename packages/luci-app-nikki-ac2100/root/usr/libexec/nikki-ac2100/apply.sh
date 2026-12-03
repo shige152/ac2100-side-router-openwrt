@@ -2,9 +2,13 @@
 set -eu
 
 ENABLE_NIKKI=0
-if [ "${1:-}" = "--enable" ]; then
-	ENABLE_NIKKI=1
-fi
+ASYNC_RELOAD=0
+for arg in "$@"; do
+	case "$arg" in
+		--enable) ENABLE_NIKKI=1 ;;
+		--async-reload) ASYNC_RELOAD=1 ;;
+	esac
+done
 
 PROFILE_NAME="$(uci -q get nikki_ac2100.general.profile_name || echo 'ac2100-merged.yaml')"
 case "$PROFILE_NAME" in
@@ -16,12 +20,13 @@ esac
 PROFILES_DIR="/etc/nikki/profiles"
 RUN_DIR="/etc/nikki/run"
 TMP_YAML="/tmp/${PROFILE_NAME}.tmp"
+TEST_DIR="/tmp/ac2100-mihomo-test.$$"
 TARGET_YAML="${PROFILES_DIR}/${PROFILE_NAME}"
 
 mkdir -p "$PROFILES_DIR" "${RUN_DIR}/providers/proxy" "${RUN_DIR}/providers/rule" /var/log/nikki
 
 cleanup_tmp() {
-	rm -f "$TMP_YAML"
+	rm -rf "$TMP_YAML" "$TEST_DIR"
 }
 trap cleanup_tmp EXIT INT TERM
 
@@ -38,12 +43,20 @@ if ! yq -M -e 'has("proxy-groups") and has("rules")' "$TMP_YAML" >/dev/null 2>&1
 fi
 
 echo "[3/4] Validating with mihomo -t..."
+rm -rf "$TEST_DIR"
+mkdir -p "$TEST_DIR"
+ln -s "${RUN_DIR}/providers" "${TEST_DIR}/providers"
+for f in "${RUN_DIR}"/*.dat "${RUN_DIR}"/*.mmdb "${RUN_DIR}"/*.metadb; do
+	if [ -e "$f" ]; then
+		ln -s "$f" "${TEST_DIR}/$(basename "$f")"
+	fi
+done
 TEST_OUT="$(
 	GOMEMLIMIT=48MiB \
 	GOMAXPROCS=2 \
 	SKIP_SYSTEM_IPV6_CHECK=1 \
 	SAFE_PATHS="/etc/nikki:/tmp" \
-	/usr/bin/mihomo -d "$RUN_DIR" -f "$TMP_YAML" -t 2>&1
+	/usr/bin/mihomo -d "$TEST_DIR" -f "$TMP_YAML" -t 2>&1
 )" || {
 	echo "ERROR: mihomo -t validation failed; live config unchanged:" >&2
 	echo "$TEST_OUT" >&2
@@ -61,12 +74,24 @@ fi
 uci commit nikki
 
 NIKKI_ENABLED="$(uci -q get nikki.config.enabled || echo '0')"
-if [ "$ENABLE_NIKKI" = "1" ]; then
-	/etc/init.d/nikki restart
-	echo "OK: Profile validated, applied, and Nikki restarted."
-elif [ "$NIKKI_ENABLED" = "1" ]; then
-	/etc/init.d/nikki reload
-	echo "OK: Profile validated, applied, and Nikki reloaded."
+if [ "$ASYNC_RELOAD" = "1" ]; then
+	if [ "$ENABLE_NIKKI" = "1" ]; then
+		( /etc/init.d/nikki restart ) </dev/null >/dev/null 2>&1 &
+		echo "OK: Profile validated and saved; Nikki restart triggered in background."
+	elif [ "$NIKKI_ENABLED" = "1" ]; then
+		( /etc/init.d/nikki reload ) </dev/null >/dev/null 2>&1 &
+		echo "OK: Profile validated and saved; Nikki reload triggered in background."
+	else
+		echo "OK: Profile validated and saved (Nikki is currently disabled)."
+	fi
 else
-	echo "OK: Profile validated and saved (Nikki is currently disabled)."
+	if [ "$ENABLE_NIKKI" = "1" ]; then
+		/etc/init.d/nikki restart
+		echo "OK: Profile validated, applied, and Nikki restarted."
+	elif [ "$NIKKI_ENABLED" = "1" ]; then
+		/etc/init.d/nikki reload
+		echo "OK: Profile validated, applied, and Nikki reloaded."
+	else
+		echo "OK: Profile validated and saved (Nikki is currently disabled)."
+	fi
 fi

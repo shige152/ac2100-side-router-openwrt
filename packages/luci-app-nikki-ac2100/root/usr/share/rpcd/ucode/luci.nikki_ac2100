@@ -163,8 +163,8 @@ const methods = {
 		call: function(req) {
 			const enable = (req.args?.enable === true || req.args?.enable === 1 || req.args?.enable === '1');
 			const cmd = enable
-				? '/usr/libexec/nikki-ac2100/apply.sh --enable 2>&1'
-				: '/usr/libexec/nikki-ac2100/apply.sh 2>&1';
+				? '/usr/libexec/nikki-ac2100/apply.sh --enable --async-reload 2>&1'
+				: '/usr/libexec/nikki-ac2100/apply.sh --async-reload 2>&1';
 			const p = popen(cmd, 'r');
 			if (!p) {
 				return { ok: false, output: 'Failed to launch apply.sh' };
