@@ -236,11 +236,54 @@ uci.foreach('nikki_ac2100', 'node', (sec) => {
 	}
 });
 
-// 3. Strategy groups (never empty)
+// 3. Collect custom rules & smart Fake-IP overrides first so unused empty groups stay hidden
+const custom_rules = [];
+const custom_fakeip_overrides = [];
+const seen_fakeip = {};
+const referenced_targets = {};
+const domain_rule_types = {
+	'DOMAIN': true,
+	'DOMAIN-SUFFIX': true,
+	'DOMAIN-KEYWORD': true,
+};
+
+uci.foreach('nikki_ac2100', 'rule', (sec) => {
+	if (!uci_bool(sec.enabled, false)) {
+		return;
+	}
+	const rtype = trim(sec.rule_type ?? '');
+	const matcher = trim(sec.matcher ?? '');
+	const target = trim(sec.target ?? '');
+	if (length(rtype) == 0 || length(matcher) == 0 || length(target) == 0) {
+		return;
+	}
+	const no_res = (rtype == 'IP-CIDR' && uci_bool(sec.no_resolve, false));
+	const line = no_res ? `${rtype},${matcher},${target},no-resolve` : `${rtype},${matcher},${target}`;
+	push(custom_rules, line);
+	referenced_targets[target] = true;
+
+	if (domain_rule_types[rtype] && target != 'DIRECT') {
+		const f_rule = `${rtype},${matcher},fake-ip`;
+		if (!seen_fakeip[f_rule]) {
+			seen_fakeip[f_rule] = true;
+			push(custom_fakeip_overrides, f_rule);
+		}
+	}
+});
+
+// 4. Strategy groups (omit unconfigured & unreferenced source groups)
+const source_groups = [
+	{ name: '机场节点', use: airport_keys, proxies: null },
+	{ name: '自建节点', use: null, proxies: self_hosted_names },
+	{ name: 'SOCKS5节点', use: null, proxies: socks5_names },
+];
+
 const select_members = [];
-if (length(airport_keys) > 0) push(select_members, '机场节点');
-if (length(self_hosted_names) > 0) push(select_members, '自建节点');
-if (length(socks5_names) > 0) push(select_members, 'SOCKS5节点');
+for (let g in source_groups) {
+	if ((g.use && length(g.use) > 0) || (g.proxies && length(g.proxies) > 0)) {
+		push(select_members, g.name);
+	}
+}
 push(select_members, 'DIRECT');
 
 const proxy_groups = [
@@ -249,16 +292,17 @@ const proxy_groups = [
 		type: 'select',
 		proxies: select_members,
 	},
-	length(airport_keys) > 0
-		? { name: '机场节点', type: 'select', use: airport_keys }
-		: { name: '机场节点', type: 'select', proxies: [ 'DIRECT' ] },
-	length(self_hosted_names) > 0
-		? { name: '自建节点', type: 'select', proxies: self_hosted_names }
-		: { name: '自建节点', type: 'select', proxies: [ 'DIRECT' ] },
-	length(socks5_names) > 0
-		? { name: 'SOCKS5节点', type: 'select', proxies: socks5_names }
-		: { name: 'SOCKS5节点', type: 'select', proxies: [ 'DIRECT' ] },
 ];
+
+for (let g in source_groups) {
+	if (g.use && length(g.use) > 0) {
+		push(proxy_groups, { name: g.name, type: 'select', use: g.use });
+	} else if (g.proxies && length(g.proxies) > 0) {
+		push(proxy_groups, { name: g.name, type: 'select', proxies: g.proxies });
+	} else if (referenced_targets[g.name]) {
+		push(proxy_groups, { name: g.name, type: 'select', proxies: [ 'DIRECT' ] });
+	}
+}
 
 if (adblock_enabled) {
 	push(proxy_groups, {
@@ -268,7 +312,7 @@ if (adblock_enabled) {
 	});
 }
 
-// 4. Binary .mrs rule-providers
+// 5. Binary .mrs rule-providers
 const rule_providers = {
 	geosite_private: {
 		type: 'http',
@@ -310,39 +354,6 @@ if (adblock_enabled) {
 		proxy: 'DIRECT',
 	};
 }
-
-// 5. Custom rules & smart Fake-IP overrides
-const custom_rules = [];
-const custom_fakeip_overrides = [];
-const seen_fakeip = {};
-const domain_rule_types = {
-	'DOMAIN': true,
-	'DOMAIN-SUFFIX': true,
-	'DOMAIN-KEYWORD': true,
-};
-
-uci.foreach('nikki_ac2100', 'rule', (sec) => {
-	if (!uci_bool(sec.enabled, false)) {
-		return;
-	}
-	const rtype = trim(sec.rule_type ?? '');
-	const matcher = trim(sec.matcher ?? '');
-	const target = trim(sec.target ?? '');
-	if (length(rtype) == 0 || length(matcher) == 0 || length(target) == 0) {
-		return;
-	}
-	const no_res = (rtype == 'IP-CIDR' && uci_bool(sec.no_resolve, false));
-	const line = no_res ? `${rtype},${matcher},${target},no-resolve` : `${rtype},${matcher},${target}`;
-	push(custom_rules, line);
-
-	if (domain_rule_types[rtype] && target != 'DIRECT') {
-		const f_rule = `${rtype},${matcher},fake-ip`;
-		if (!seen_fakeip[f_rule]) {
-			seen_fakeip[f_rule] = true;
-			push(custom_fakeip_overrides, f_rule);
-		}
-	}
-});
 
 const fake_ip_filter = [
 	'DOMAIN-SUFFIX,lan,real-ip',
