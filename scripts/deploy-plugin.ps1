@@ -62,6 +62,10 @@ try {
         $GitSha = (& git -C $RepoRoot rev-parse --short=7 HEAD 2>$null)
         if ($LASTEXITCODE -eq 0 -and $GitSha) {
             $CommitSha = $GitSha.Trim()
+            $Dirty = (& git -C $RepoRoot status --porcelain -- "packages/luci-app-nikki-ac2100" 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $Dirty) {
+                $CommitSha = "${CommitSha}-dirty"
+            }
         }
     }
     $BuiltAt = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
@@ -86,8 +90,9 @@ try {
         "rm -f /tmp/ac2100-deploy.tar.gz",
         "if [ ! -f /etc/config/nikki_ac2100 ] && [ -f /etc/config/nikki_ac2100.default ]; then mv /etc/config/nikki_ac2100.default /etc/config/nikki_ac2100; else rm -f /etc/config/nikki_ac2100.default; fi",
         "chmod 0755 /usr/libexec/nikki-ac2100/* /etc/init.d/nikki-ac2100-watchdog /usr/share/rpcd/ucode/luci.nikki_ac2100",
-        "chmod 0644 /etc/config/nikki_ac2100 /usr/share/luci/menu.d/luci-app-nikki-ac2100.json /usr/share/rpcd/acl.d/luci-app-nikki-ac2100.json",
+        "chmod 0644 /etc/config/nikki_ac2100 /usr/share/luci/menu.d/luci-app-nikki-ac2100.json /usr/share/rpcd/acl.d/luci-app-nikki-ac2100.json /www/luci-static/resources/view/nikki/ac2100.js",
         "if [ -f /usr/share/nikki-ac2100/version.json ]; then chmod 0644 /usr/share/nikki-ac2100/version.json; fi",
+        "/usr/libexec/nikki-ac2100/tune-runtime.sh >/dev/null 2>&1 || true",
         "rm -f /tmp/luci-indexcache* && rm -rf /tmp/luci-modulecache",
         "/etc/init.d/rpcd restart",
         "/etc/init.d/nikki-ac2100-watchdog enable || true",

@@ -316,19 +316,24 @@ def check_synth_uc_and_uci_defaults() -> None:
 		"'rule-providers'",
 		"代理选择",
 		"机场节点",
+		"自动故障转移",
 		"自建节点",
 		"SOCKS5节点",
 		"广告拦截",
+		"sniffer",
+		"direct-nameserver",
 		"fake-ip-filter-mode",
 		"RULE-SET,geosite_private,real-ip",
 		"RULE-SET,geosite_cn,real-ip",
 		"MATCH,fake-ip",
 		"RULE-SET,geosite_private,DIRECT",
 		"RULE-SET,geosite_cn,DIRECT",
-		"RULE-SET,geoip_cn,DIRECT,no-resolve",
+		"RULE-SET,geoip_cn,DIRECT",
+		"AND,((NETWORK,UDP),(DST-PORT,443)),REJECT",
 		"MATCH,代理选择",
 	]:
 		assert token in synth, f"synth.uc missing expected token: {token}"
+	assert "RULE-SET,geoip_cn,DIRECT,no-resolve" not in synth, "geoip_cn must resolve for China GGC caches"
 
 	# Ensure custom_fakeip_overrides are pushed ABOVE geosite_cn,real-ip
 	idx_ov = synth.index("for (let ov in custom_fakeip_overrides)")
@@ -340,8 +345,11 @@ def check_synth_uc_and_uci_defaults() -> None:
 	tune_path = REPO_ROOT / "packages/luci-app-nikki-ac2100/root/etc/uci-defaults/99_z_ac2100_tune"
 	tune = tune_path.read_text(encoding="utf-8")
 	for expected in [
+		"set nikki.config.test_profile='0'",
 		"set nikki.procd.env_go_mem_limit='48MiB'",
+		"set nikki.procd.env_disable_quic_go_gso='1'",
 		"set nikki.mixin.ipv6='0'",
+		"set nikki.mixin.fake_ip_cache='0'",
 		"set nikki.mixin.tun_enabled='0'",
 		"set nikki.mixin.tun_stack='system'",
 		"set nikki.proxy.tcp_mode='redirect'",
@@ -349,8 +357,22 @@ def check_synth_uc_and_uci_defaults() -> None:
 		"set nikki.proxy.router_proxy='0'",
 		"set nikki.proxy.ipv6_proxy='0'",
 		"zram_size_mb='32'",
+		"tune-runtime.sh --no-reload",
 	]:
 		assert expected in tune, f"99_z_ac2100_tune missing expected tuning: {expected}"
+
+	rt_path = REPO_ROOT / "packages/luci-app-nikki-ac2100/root/usr/libexec/nikki-ac2100/tune-runtime.sh"
+	rt = rt_path.read_text(encoding="utf-8")
+	for expected in [
+		"nikki.config.test_profile",
+		"nikki.mixin.fake_ip_cache",
+		"nikki.procd.env_disable_quic_go_gso",
+		"firewall.@defaults[0].flow_offloading",
+		"firewall.@defaults[0].fullcone",
+		"dhcp.@dnsmasq[0].dns_redirect",
+		"dhcp.@dnsmasq[0].filter_aaaa",
+	]:
+		assert expected in rt, f"tune-runtime.sh missing expected runtime check: {expected}"
 
 
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):

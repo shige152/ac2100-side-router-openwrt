@@ -38,38 +38,17 @@ delete network.lan.dns
 add_list network.lan.dns='223.5.5.5'
 add_list network.lan.dns='119.29.29.29'
 set dhcp.lan.ignore='1'
-set dhcp.lan.ra=''
-set dhcp.lan.dhcpv6=''
-set dhcp.lan.ndp=''
+set dhcp.lan.ra='disabled'
+set dhcp.lan.dhcpv6='disabled'
+set dhcp.lan.ndp='disabled'
 commit network
 commit dhcp
 EOF
 
-. /lib/functions.sh
-tune_fw_zone() {
-	local cfg="$1"
-	local name=""
-	config_get name "$cfg" name
-	if [ "$name" = "lan" ]; then
-		uci set "firewall.${cfg}.masq=1"
-		uci set "firewall.${cfg}.mtu_fix=1"
-	fi
-}
-config_load firewall
-config_foreach tune_fw_zone zone
-uci set firewall.@defaults[0].flow_offloading='0'
-uci set firewall.@defaults[0].flow_offloading_hw='0'
-uci set firewall.@defaults[0].fullcone='0'
-uci commit firewall
-
 /etc/init.d/network reload
-mkdir -p /etc/sysctl.d
-cat <<'EOF' > /etc/sysctl.d/99-ac2100-side-router.conf
-net.ipv4.conf.all.send_redirects=0
-net.ipv4.conf.default.send_redirects=0
-net.ipv4.conf.br-lan.send_redirects=0
-EOF
-sysctl -w net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.default.send_redirects=0 net.ipv4.conf.br-lan.send_redirects=0 >/dev/null 2>&1 || true
+if [ -x /usr/libexec/nikki-ac2100/tune-runtime.sh ]; then
+	/usr/libexec/nikki-ac2100/tune-runtime.sh >/dev/null 2>&1 || true
+fi
 /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 /etc/init.d/firewall reload >/dev/null 2>&1 || true
 

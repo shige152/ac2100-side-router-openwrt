@@ -43,5 +43,5 @@ config rule
 	option rule_type 'DOMAIN-SUFFIX'
 	option matcher 'example.com'
 	option target '代理选择'
-	option no_resolve '0'
+	option no_resolve '1'
 	option comment '示例规则'

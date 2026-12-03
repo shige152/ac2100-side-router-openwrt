@@ -21,9 +21,10 @@ esac
 
 PROFILES_DIR="/etc/nikki/profiles"
 RUN_DIR="/etc/nikki/run"
-TMP_YAML="/tmp/${PROFILE_NAME}.tmp"
+TMP_YAML="/tmp/${PROFILE_NAME}.$$.tmp"
 TEST_DIR="/tmp/ac2100-mihomo-test.$$"
 TARGET_YAML="${PROFILES_DIR}/${PROFILE_NAME}"
+TARGET_STAGE="${TARGET_YAML}.tmp.$$"
 STATE_FILE="/tmp/ac2100-apply.state"
 LOG_FILE="/tmp/ac2100-apply.log"
 PID_FILE="/tmp/ac2100-apply.pid"
@@ -33,7 +34,7 @@ mkdir -p "$PROFILES_DIR" "${RUN_DIR}/providers/proxy" "${RUN_DIR}/providers/rule
 
 cleanup_tmp() {
 	rc=$?
-	rm -rf "$TMP_YAML" "$TEST_DIR"
+	rm -rf "$TMP_YAML" "$TEST_DIR" "$TARGET_STAGE"
 	if [ "$JOB_MODE" = "1" ]; then
 		if [ "$JOB_OK" = "1" ] && [ "$rc" -eq 0 ]; then
 			printf 'ok\n' > "$STATE_FILE"
@@ -43,7 +44,7 @@ cleanup_tmp() {
 		rm -f "$PID_FILE"
 	fi
 }
-trap cleanup_tmp EXIT
+trap cleanup_tmp EXIT INT TERM
 
 if [ "$JOB_MODE" = "1" ]; then
 	printf '%s\n' "$$" > "$PID_FILE"
@@ -87,7 +88,9 @@ TEST_OUT="$(
 echo "$TEST_OUT"
 
 echo "[4/4] Activating profile ${TARGET_YAML}..."
-mv -f "$TMP_YAML" "$TARGET_YAML"
+cp -f "$TMP_YAML" "$TARGET_STAGE"
+mv -f "$TARGET_STAGE" "$TARGET_YAML"
+rm -f "$TMP_YAML"
 uci set nikki.config.profile="file:${PROFILE_NAME}"
 if [ "$ENABLE_NIKKI" = "1" ]; then
 	uci set nikki.config.enabled="1"
@@ -96,22 +99,16 @@ uci commit nikki
 
 NIKKI_ENABLED="$(uci -q get nikki.config.enabled || echo '0')"
 if [ "$ASYNC_RELOAD" = "1" ]; then
-	if [ "$ENABLE_NIKKI" = "1" ]; then
+	if [ "$ENABLE_NIKKI" = "1" ] || [ "$NIKKI_ENABLED" = "1" ]; then
 		( /etc/init.d/nikki restart ) </dev/null >/dev/null 2>&1 &
 		echo "OK: Profile validated and saved; Nikki restart triggered in background."
-	elif [ "$NIKKI_ENABLED" = "1" ]; then
-		( /etc/init.d/nikki reload ) </dev/null >/dev/null 2>&1 &
-		echo "OK: Profile validated and saved; Nikki reload triggered in background."
 	else
 		echo "OK: Profile validated and saved (Nikki is currently disabled)."
 	fi
 else
-	if [ "$ENABLE_NIKKI" = "1" ]; then
+	if [ "$ENABLE_NIKKI" = "1" ] || [ "$NIKKI_ENABLED" = "1" ]; then
 		/etc/init.d/nikki restart
 		echo "OK: Profile validated, applied, and Nikki restarted."
-	elif [ "$NIKKI_ENABLED" = "1" ]; then
-		/etc/init.d/nikki reload
-		echo "OK: Profile validated, applied, and Nikki reloaded."
 	else
 		echo "OK: Profile validated and saved (Nikki is currently disabled)."
 	fi

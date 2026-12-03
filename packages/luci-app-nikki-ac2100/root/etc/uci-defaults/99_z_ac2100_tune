@@ -9,14 +9,17 @@
 uci -q batch <<'EOF'
 set nikki.config.enabled='0'
 set nikki.config.profile='file:ac2100-merged.yaml'
-set nikki.config.test_profile='1'
+set nikki.config.test_profile='0'
 set nikki.procd.env_go_mem_limit='48MiB'
 set nikki.procd.env_go_max_procs='2'
 set nikki.procd.env_skip_system_ipv6_check='1'
+set nikki.procd.env_disable_quic_go_gso='1'
 set nikki.procd.rlimit_nofile_soft='16384'
 set nikki.procd.rlimit_nofile_hard='16384'
 set nikki.mixin.ipv6='0'
 set nikki.mixin.dns_ipv6='0'
+set nikki.mixin.fake_ip_cache='0'
+set nikki.mixin.selection_cache='1'
 set nikki.mixin.tun_enabled='0'
 set nikki.mixin.tun_stack='system'
 set nikki.mixin.api_listen='0.0.0.0:9090'
@@ -58,36 +61,16 @@ delete network.lan.dns
 add_list network.lan.dns='223.5.5.5'
 add_list network.lan.dns='119.29.29.29'
 set dhcp.lan.ignore='1'
-set dhcp.lan.ra=''
-set dhcp.lan.dhcpv6=''
-set dhcp.lan.ndp=''
+set dhcp.lan.ra='disabled'
+set dhcp.lan.dhcpv6='disabled'
+set dhcp.lan.ndp='disabled'
 commit network
 commit dhcp
 EOF
 
-tune_fw_zone() {
-	local cfg="$1"
-	local name=""
-	config_get name "$cfg" name
-	if [ "$name" = "lan" ]; then
-		uci set "firewall.${cfg}.masq=1"
-		uci set "firewall.${cfg}.mtu_fix=1"
-	fi
-}
-config_load firewall
-config_foreach tune_fw_zone zone
-uci set firewall.@defaults[0].flow_offloading='0'
-uci set firewall.@defaults[0].flow_offloading_hw='0'
-uci set firewall.@defaults[0].fullcone='0'
-uci commit firewall
-
-mkdir -p /etc/sysctl.d
-cat <<'EOF' > /etc/sysctl.d/99-ac2100-side-router.conf
-net.ipv4.conf.all.send_redirects=0
-net.ipv4.conf.default.send_redirects=0
-net.ipv4.conf.br-lan.send_redirects=0
-EOF
-sysctl -w net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.default.send_redirects=0 net.ipv4.conf.br-lan.send_redirects=0 >/dev/null 2>&1 || true
+if [ -x /usr/libexec/nikki-ac2100/tune-runtime.sh ]; then
+	/usr/libexec/nikki-ac2100/tune-runtime.sh --no-reload >/dev/null 2>&1 || true
+fi
 
 # 4. Pre-synthesize valid initial merged profile and enable watchdog
 mkdir -p /etc/nikki/profiles /etc/nikki/run/providers/proxy /etc/nikki/run/providers/rule /var/log/nikki

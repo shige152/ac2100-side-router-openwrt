@@ -40,16 +40,18 @@ jobs:
 
           if gh release view plugin-latest >/dev/null 2>&1; then
             gh release upload plugin-latest \
-              dist/manifest.json \
               dist/luci-app-nikki-ac2100-latest.tar.gz \
+              --clobber
+            gh release upload plugin-latest \
+              dist/manifest.json \
               --clobber
             gh release edit plugin-latest \
               --title "AC2100 Plugin Latest OTA" \
               --notes "$NOTES"
           else
             gh release create plugin-latest \
-              dist/manifest.json \
               dist/luci-app-nikki-ac2100-latest.tar.gz \
+              dist/manifest.json \
               --target "${GITHUB_SHA}" \
               --title "AC2100 Plugin Latest OTA" \
               --notes "$NOTES"

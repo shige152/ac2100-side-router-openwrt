@@ -146,6 +146,10 @@ return view.extend({
 								});
 								return;
 							}
+							if (st && st.state === 'idle' && attempts >= 3) {
+								reject(new Error('校验任务意外中断，请刷新页面查看状态'));
+								return;
+							}
 							if (attempts >= maxAttempts) {
 								reject(new Error('校验任务超时（超过 120 秒）'));
 								return;
@@ -187,6 +191,8 @@ return view.extend({
 						E('strong', '配置已通过 mihomo -t 校验并保存（Nikki 后台热重载中）'),
 						E('pre', { 'style': 'margin-top:6px;max-height:220px;overflow:auto;' }, res.output || 'OK')
 					]), 'info');
+					uci.unload('nikki_ac2100');
+					uci.load('nikki_ac2100');
 					setTimeout(function () {
 						L.resolveDefault(callStatus(), {}).then(updateStatusDom);
 					}, 8000);
@@ -509,7 +515,7 @@ return view.extend({
 
 		o = s.option(form.Flag, 'no_resolve', 'no-resolve');
 		o.depends('rule_type', 'IP-CIDR');
-		o.default = '0';
+		o.default = '1';
 		o.modalonly = true;
 
 		o = s.option(form.Value, 'comment', '备注');

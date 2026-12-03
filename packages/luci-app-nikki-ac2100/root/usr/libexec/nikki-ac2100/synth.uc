@@ -3,7 +3,9 @@
 'use strict';
 
 import { cursor } from 'uci';
-import { access, popen, unlink, writefile } from 'fs';
+import { access, popen, readfile, unlink, writefile } from 'fs';
+
+const self_pid = split(trim(readfile('/proc/self/stat') ?? '0'), ' ')[0] || '0';
 
 function fail(msg) {
 	warn(msg + '\n');
@@ -11,7 +13,7 @@ function fail(msg) {
 }
 
 function sh_quote(s) {
-	return "'" + replace(sprintf('%s', s), "'", "'\\''") + "'";
+	return "'" + replace(sprintf('%s', s), /'/g, "'\\''") + "'";
 }
 
 function uci_bool(val, defval) {
@@ -67,7 +69,7 @@ function parse_args(argv) {
 }
 
 function parse_yaml_node(raw_yaml, idx, sec_name) {
-	const tmp_file = `/tmp/ac2100-selfhost-${idx}.yaml`;
+	const tmp_file = `/tmp/ac2100-selfhost-${idx}.${self_pid}.yaml`;
 	if (!writefile(tmp_file, raw_yaml)) {
 		fail(`ERROR: Failed to write temporary node YAML file: ${tmp_file}`);
 	}
@@ -186,7 +188,18 @@ uci.foreach('nikki_ac2100', 'subscription', (sec) => {
 const proxies = [];
 const self_hosted_names = [];
 const socks5_names = [];
-const used_proxy_names = {};
+const used_proxy_names = {
+	'代理选择': true,
+	'机场节点': true,
+	'自动故障转移': true,
+	'自建节点': true,
+	'SOCKS5节点': true,
+	'广告拦截': true,
+	'DIRECT': true,
+	'REJECT': true,
+	'GLOBAL': true,
+	'PASS': true,
+};
 let node_idx = 0;
 
 uci.foreach('nikki_ac2100', 'node', (sec) => {
@@ -257,7 +270,10 @@ uci.foreach('nikki_ac2100', 'rule', (sec) => {
 	if (length(rtype) == 0 || length(matcher) == 0 || length(target) == 0) {
 		return;
 	}
-	const no_res = (rtype == 'IP-CIDR' && uci_bool(sec.no_resolve, false));
+	if (match(matcher, /[,\r\n\t ]/)) {
+		fail(`ERROR: Custom rule matcher cannot contain commas or whitespace: '${matcher}'`);
+	}
+	const no_res = (rtype == 'IP-CIDR' && uci_bool(sec.no_resolve, true));
 	const line = no_res ? `${rtype},${matcher},${target},no-resolve` : `${rtype},${matcher},${target}`;
 	push(custom_rules, line);
 	referenced_targets[target] = true;
@@ -272,18 +288,13 @@ uci.foreach('nikki_ac2100', 'rule', (sec) => {
 });
 
 // 4. Strategy groups (omit unconfigured & unreferenced source groups)
-const source_groups = [
-	{ name: '机场节点', use: airport_keys, proxies: null },
-	{ name: '自建节点', use: null, proxies: self_hosted_names },
-	{ name: 'SOCKS5节点', use: null, proxies: socks5_names },
-];
-
 const select_members = [];
-for (let g in source_groups) {
-	if ((g.use && length(g.use) > 0) || (g.proxies && length(g.proxies) > 0)) {
-		push(select_members, g.name);
-	}
+if (length(airport_keys) > 0) {
+	push(select_members, '机场节点');
+	push(select_members, '自动故障转移');
 }
+if (length(self_hosted_names) > 0) push(select_members, '自建节点');
+if (length(socks5_names) > 0) push(select_members, 'SOCKS5节点');
 push(select_members, 'DIRECT');
 
 const proxy_groups = [
@@ -294,10 +305,30 @@ const proxy_groups = [
 	},
 ];
 
-for (let g in source_groups) {
-	if (g.use && length(g.use) > 0) {
-		push(proxy_groups, { name: g.name, type: 'select', use: g.use });
-	} else if (g.proxies && length(g.proxies) > 0) {
+if (length(airport_keys) > 0) {
+	push(proxy_groups, { name: '机场节点', type: 'select', use: airport_keys });
+	push(proxy_groups, {
+		name: '自动故障转移',
+		type: 'fallback',
+		use: airport_keys,
+		url: 'http://www.gstatic.com/generate_204',
+		interval: 600,
+		timeout: 8000,
+		lazy: true,
+	});
+} else if (referenced_targets['机场节点']) {
+	push(proxy_groups, { name: '机场节点', type: 'select', proxies: [ 'DIRECT' ] });
+}
+
+if (referenced_targets['自动故障转移'] && length(airport_keys) == 0) {
+	push(proxy_groups, { name: '自动故障转移', type: 'select', proxies: [ 'DIRECT' ] });
+}
+
+for (let g in [
+	{ name: '自建节点', proxies: self_hosted_names },
+	{ name: 'SOCKS5节点', proxies: socks5_names },
+]) {
+	if (length(g.proxies) > 0) {
 		push(proxy_groups, { name: g.name, type: 'select', proxies: g.proxies });
 	} else if (referenced_targets[g.name]) {
 		push(proxy_groups, { name: g.name, type: 'select', proxies: [ 'DIRECT' ] });
@@ -313,6 +344,7 @@ if (adblock_enabled) {
 }
 
 // 5. Binary .mrs rule-providers
+const rule_proxy = (rule_mirror == 'github' && length(select_members) > 1) ? '代理选择' : 'DIRECT';
 const rule_providers = {
 	geosite_private: {
 		type: 'http',
@@ -321,7 +353,7 @@ const rule_providers = {
 		url: `${mirror_base}/geosite/private.mrs`,
 		path: './providers/rule/geosite_private.mrs',
 		interval: 86400,
-		proxy: 'DIRECT',
+		proxy: rule_proxy,
 	},
 	geosite_cn: {
 		type: 'http',
@@ -330,7 +362,7 @@ const rule_providers = {
 		url: `${mirror_base}/geosite/cn.mrs`,
 		path: './providers/rule/geosite_cn.mrs',
 		interval: 86400,
-		proxy: 'DIRECT',
+		proxy: rule_proxy,
 	},
 	geoip_cn: {
 		type: 'http',
@@ -339,7 +371,7 @@ const rule_providers = {
 		url: `${mirror_base}/geoip/cn.mrs`,
 		path: './providers/rule/geoip_cn.mrs',
 		interval: 86400,
-		proxy: 'DIRECT',
+		proxy: rule_proxy,
 	},
 };
 
@@ -351,15 +383,20 @@ if (adblock_enabled) {
 		url: `${mirror_base}/geosite/category-ads-all.mrs`,
 		path: './providers/rule/geosite_ads.mrs',
 		interval: 86400,
-		proxy: 'DIRECT',
+		proxy: rule_proxy,
 	};
 }
 
 const fake_ip_filter = [
 	'DOMAIN-SUFFIX,lan,real-ip',
 	'DOMAIN-SUFFIX,local,real-ip',
+	'DOMAIN-SUFFIX,home.arpa,real-ip',
 	'DOMAIN-SUFFIX,ntp.org,real-ip',
 	'DOMAIN-KEYWORD,ntp,real-ip',
+	'DOMAIN-WILDCARD,time.*,real-ip',
+	'DOMAIN-WILDCARD,stun.*,real-ip',
+	'DOMAIN-SUFFIX,msftconnecttest.com,real-ip',
+	'DOMAIN-SUFFIX,msftncsi.com,real-ip',
 	'RULE-SET,geosite_private,real-ip',
 ];
 
@@ -380,7 +417,8 @@ if (adblock_enabled) {
 }
 push(rules, 'RULE-SET,geosite_private,DIRECT');
 push(rules, 'RULE-SET,geosite_cn,DIRECT');
-push(rules, 'RULE-SET,geoip_cn,DIRECT,no-resolve');
+push(rules, 'RULE-SET,geoip_cn,DIRECT');
+push(rules, 'AND,((NETWORK,UDP),(DST-PORT,443)),REJECT');
 push(rules, 'MATCH,代理选择');
 
 // 6. Final Mihomo profile structure (pure IPv4 side-router, no TUN)
@@ -389,6 +427,9 @@ const profile = {
 	'allow-lan': true,
 	mode: 'rule',
 	'log-level': 'warning',
+	'unified-delay': true,
+	'keep-alive-idle': 60,
+	'keep-alive-interval': 15,
 	'mixed-port': 7890,
 	'redir-port': 7891,
 	'tproxy-port': 7892,
@@ -397,18 +438,36 @@ const profile = {
 		enable: false,
 		stack: 'system',
 	},
+	sniffer: {
+		enable: true,
+		'force-dns-mapping': true,
+		'parse-pure-ip': true,
+		'override-destination': true,
+		sniff: {
+			HTTP: {
+				ports: [ 80, '8080-8880' ],
+				'override-destination': true,
+			},
+			TLS: {
+				ports: [ 443, 8443 ],
+			},
+		},
+		'skip-domain': [
+			'Mijia Cloud',
+			'+.push.apple.com',
+		],
+	},
 	dns: {
 		enable: true,
 		ipv6: false,
 		listen: '0.0.0.0:1053',
 		'enhanced-mode': 'fake-ip',
 		'fake-ip-range': '198.18.0.1/16',
+		'cache-algorithm': 'arc',
 		'default-nameserver': bootstrap_dns,
 		'proxy-server-nameserver': bootstrap_dns,
-		nameserver: [
-			'https://223.5.5.5/dns-query',
-			'https://1.12.12.12/dns-query',
-		],
+		'direct-nameserver': bootstrap_dns,
+		nameserver: bootstrap_dns,
 		'fake-ip-filter-mode': 'rule',
 		'fake-ip-filter': fake_ip_filter,
 	},
@@ -436,7 +495,7 @@ if (opts.json_only) {
 	exit(0);
 }
 
-const tmp_json = '/tmp/ac2100-synth-in.json';
+const tmp_json = `/tmp/ac2100-synth-in.${self_pid}.json`;
 if (!writefile(tmp_json, sprintf('%J', profile))) {
 	fail(`ERROR: Failed to write intermediate JSON file: ${tmp_json}`);
 }

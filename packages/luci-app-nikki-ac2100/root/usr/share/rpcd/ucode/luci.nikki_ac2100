@@ -136,7 +136,8 @@ const methods = {
 	},
 	preview: {
 		call: function() {
-			const tmp_out = '/tmp/ac2100-preview.yaml';
+			const self_pid = split(trim(readfile('/proc/self/stat') ?? '0'), ' ')[0] || '0';
+			const tmp_out = `/tmp/ac2100-preview.${self_pid}.yaml`;
 			const p = popen(`/usr/libexec/nikki-ac2100/synth.uc --output ${tmp_out} 2>&1`, 'r');
 			if (!p) {
 				return { ok: false, yaml: '', error: 'Failed to launch synth.uc' };
@@ -167,6 +168,7 @@ const methods = {
 				if (match(running_pid, /^\d+$/) && access(`/proc/${running_pid}/cmdline`, 'r')) {
 					return { ok: true, async: true, already_running: true, output: 'Validation job already running.' };
 				}
+				unlink(pid_path);
 			}
 			const enable = (req.args?.enable === true || req.args?.enable === 1 || req.args?.enable === '1');
 			writefile('/tmp/ac2100-apply.state', 'running\n');

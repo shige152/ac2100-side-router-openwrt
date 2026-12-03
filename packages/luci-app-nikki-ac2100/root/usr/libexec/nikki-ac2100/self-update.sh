@@ -133,9 +133,9 @@ resolve_and_fetch_manifest() {
 			try_fetch_manifest "custom" "$OTA_CUSTOM_URL" 8 25 || return 1
 			;;
 		auto)
-			if ! try_fetch_manifest "github" "$GITHUB_BASE" 6 20; then
-				try_fetch_manifest "jsdelivr" "$JSDELIVR_BASE" 8 30 || \
-					try_fetch_manifest "jsdelivr" "$JSDELIVR_FALLBACK_BASE" 8 30 || return 1
+			if ! try_fetch_manifest "github" "$GITHUB_BASE" 5 12; then
+				try_fetch_manifest "jsdelivr" "$JSDELIVR_BASE" 5 12 || \
+					try_fetch_manifest "jsdelivr" "$JSDELIVR_FALLBACK_BASE" 5 12 || return 1
 			fi
 			;;
 		*)
@@ -235,8 +235,19 @@ fi
 
 TARBALL_FILE="${WORK_DIR}/${REM_TARBALL}"
 if ! curl -fsSL --connect-timeout 8 -m 45 -o "$TARBALL_FILE" "${ACTIVE_BASE}/${REM_TARBALL}"; then
-	echo "ERROR: Failed to download ${ACTIVE_BASE}/${REM_TARBALL}" >&2
-	exit 1
+	if [ "$OTA_SOURCE" = "auto" ] && [ "$ACTIVE_SOURCE" = "github" ]; then
+		if curl -fsSL --connect-timeout 8 -m 45 -o "$TARBALL_FILE" "${JSDELIVR_BASE}/${REM_TARBALL}"; then
+			ACTIVE_SOURCE="jsdelivr"
+		elif curl -fsSL --connect-timeout 8 -m 45 -o "$TARBALL_FILE" "${JSDELIVR_FALLBACK_BASE}/${REM_TARBALL}"; then
+			ACTIVE_SOURCE="jsdelivr"
+		else
+			echo "ERROR: Failed to download ${REM_TARBALL} from github or jsdelivr fallback" >&2
+			exit 1
+		fi
+	else
+		echo "ERROR: Failed to download ${ACTIVE_BASE}/${REM_TARBALL}" >&2
+		exit 1
+	fi
 fi
 
 ACTUAL_SHA256="$(sha256sum "$TARBALL_FILE" | awk '{print tolower($1)}')"
@@ -247,6 +258,10 @@ fi
 
 validate_tarball() {
 	tb="$1"
+	if ! tar -tzf "$tb" >/dev/null 2>&1; then
+		echo "ERROR: Corrupted tarball archive" >&2
+		return 1
+	fi
 	# Reject non-regular/non-directory entries (symlinks, devices, etc.)
 	if tar -tvzf "$tb" | grep -Eqv '^[-d]'; then
 		echo "ERROR: Tarball contains forbidden non-file/non-dir entry type" >&2
@@ -333,6 +348,9 @@ chmod 0644 \
 	"${TARGET_PREFIX}/www/luci-static/resources/view/nikki/ac2100.js"
 
 if [ "$AC2100_SKIP_SERVICES" != "1" ]; then
+	if [ -x "${TARGET_PREFIX}/usr/libexec/nikki-ac2100/tune-runtime.sh" ]; then
+		"${TARGET_PREFIX}/usr/libexec/nikki-ac2100/tune-runtime.sh" >/dev/null 2>&1 || true
+	fi
 	rm -f /tmp/luci-indexcache*
 	rm -rf /tmp/luci-modulecache
 	if [ "$ASYNC_RESTART" = "1" ]; then

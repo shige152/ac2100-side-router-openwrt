@@ -36,8 +36,23 @@ get_mihomo_pid() {
 	return 1
 }
 
+apply_job_active() {
+	if [ -f /tmp/ac2100-apply.pid ]; then
+		local apid=""
+		apid=$(cat /tmp/ac2100-apply.pid 2>/dev/null | tr -cd '0-9')
+		if [ -n "$apid" ] && [ -r "/proc/$apid/cmdline" ]; then
+			return 0
+		fi
+	fi
+	return 1
+}
+
+get_uptime_sec() {
+	cut -d. -f1 /proc/uptime 2>/dev/null || echo 0
+}
+
 breach_count=0
-last_restart_ts=0
+last_restart_up=0
 
 log_msg "Watchdog started."
 
@@ -61,10 +76,18 @@ while true; do
 
 	nikki_enabled="$(uci -q get nikki.config.enabled || echo '0')"
 	if [ "$nikki_enabled" = "1" ]; then
+		if apply_job_active; then
+			breach_count=0
+			sleep "$interval"
+			continue
+		fi
+
 		pid="$(get_mihomo_pid || true)"
 		if [ -n "$pid" ]; then
 			avail_kb="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
 			rss_kb="$(awk '/^VmRSS:/ {print $2}' "/proc/${pid}/status" 2>/dev/null || echo 0)"
+			case "$avail_kb" in ''|*[!0-9]*) avail_kb=0 ;; esac
+			case "$rss_kb" in ''|*[!0-9]*) rss_kb=0 ;; esac
 			avail_mb=$((avail_kb / 1024))
 			rss_mb=$((rss_kb / 1024))
 
@@ -82,12 +105,13 @@ while true; do
 				breach_count=$((breach_count + 1))
 				log_msg "Memory threshold warning (${breach_count}/2): ${reason}, MemAvail=${avail_mb}MB, RSS=${rss_mb}MB."
 				if [ "$breach_count" -ge 2 ]; then
-					now_ts="$(date +%s)"
-					elapsed=$((now_ts - last_restart_ts))
-					if [ "$last_restart_ts" -eq 0 ] || [ "$elapsed" -ge "$cooldown_sec" ]; then
+					now_up="$(get_uptime_sec)"
+					case "$now_up" in ''|*[!0-9]*) now_up=0 ;; esac
+					elapsed=$((now_up - last_restart_up))
+					if [ "$last_restart_up" -eq 0 ] || [ "$elapsed" -ge "$cooldown_sec" ]; then
 						log_msg "Triggering Nikki restart due to sustained memory pressure (${reason})."
 						/etc/init.d/nikki restart >/dev/null 2>&1 || true
-						last_restart_ts="$now_ts"
+						last_restart_up="$now_up"
 						breach_count=0
 					else
 						log_msg "Restart skipped (cooldown active: ${elapsed}s < ${cooldown_sec}s)."
@@ -98,6 +122,14 @@ while true; do
 			fi
 		else
 			breach_count=0
+			now_up="$(get_uptime_sec)"
+			case "$now_up" in ''|*[!0-9]*) now_up=0 ;; esac
+			elapsed=$((now_up - last_restart_up))
+			if [ "$last_restart_up" -eq 0 ] || [ "$elapsed" -ge "$cooldown_sec" ]; then
+				log_msg "Mihomo process not running while nikki is enabled; triggering Nikki restart."
+				/etc/init.d/nikki restart >/dev/null 2>&1 || true
+				last_restart_up="$now_up"
+			fi
 		fi
 	else
 		breach_count=0
