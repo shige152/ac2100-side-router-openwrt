@@ -3,10 +3,12 @@ set -eu
 
 ENABLE_NIKKI=0
 ASYNC_RELOAD=0
+JOB_MODE=0
 for arg in "$@"; do
 	case "$arg" in
 		--enable) ENABLE_NIKKI=1 ;;
 		--async-reload) ASYNC_RELOAD=1 ;;
+		--job) JOB_MODE=1 ;;
 	esac
 done
 
@@ -22,13 +24,32 @@ RUN_DIR="/etc/nikki/run"
 TMP_YAML="/tmp/${PROFILE_NAME}.tmp"
 TEST_DIR="/tmp/ac2100-mihomo-test.$$"
 TARGET_YAML="${PROFILES_DIR}/${PROFILE_NAME}"
+STATE_FILE="/tmp/ac2100-apply.state"
+LOG_FILE="/tmp/ac2100-apply.log"
+PID_FILE="/tmp/ac2100-apply.pid"
+JOB_OK=0
 
 mkdir -p "$PROFILES_DIR" "${RUN_DIR}/providers/proxy" "${RUN_DIR}/providers/rule" /var/log/nikki
 
 cleanup_tmp() {
+	rc=$?
 	rm -rf "$TMP_YAML" "$TEST_DIR"
+	if [ "$JOB_MODE" = "1" ]; then
+		if [ "$JOB_OK" = "1" ] && [ "$rc" -eq 0 ]; then
+			printf 'ok\n' > "$STATE_FILE"
+		else
+			printf 'error\n' > "$STATE_FILE"
+		fi
+		rm -f "$PID_FILE"
+	fi
 }
-trap cleanup_tmp EXIT INT TERM
+trap cleanup_tmp EXIT
+
+if [ "$JOB_MODE" = "1" ]; then
+	printf '%s\n' "$$" > "$PID_FILE"
+	printf 'running\n' > "$STATE_FILE"
+	exec >"$LOG_FILE" 2>&1
+fi
 
 echo "[1/4] Synthesizing Mihomo profile..."
 if ! ucode -S /usr/libexec/nikki-ac2100/synth.uc --output "$TMP_YAML"; then
@@ -95,3 +116,5 @@ else
 		echo "OK: Profile validated and saved (Nikki is currently disabled)."
 	fi
 fi
+
+JOB_OK=1

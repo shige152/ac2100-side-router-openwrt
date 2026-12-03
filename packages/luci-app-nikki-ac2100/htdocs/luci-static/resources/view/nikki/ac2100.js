@@ -27,6 +27,12 @@ const callApply = rpc.declare({
 	expect: { '': {} }
 });
 
+const callApplyStatus = rpc.declare({
+	object: 'luci.nikki_ac2100',
+	method: 'apply_status',
+	expect: { '': {} }
+});
+
 const callCheckUpdate = rpc.declare({
 	object: 'luci.nikki_ac2100',
 	method: 'check_update',
@@ -113,9 +119,50 @@ return view.extend({
 
 	runSaveAndApply: function (enableNikki) {
 		const self = this;
+		const progressEl = E('pre', {
+			id: 'ac2100-apply-progress',
+			style: 'margin-top:8px;max-height:180px;overflow:auto;background:#f7f7f7;padding:8px;'
+		}, '正在等待 AC2100 开始校验（约需 15-25 秒，请稍候）...');
 		ui.showModal('正在保存并校验配置', [
-			E('p', { 'class': 'spinning' }, '正在保存 UCI 配置、合成三源 YAML 并调用 mihomo -t 校验...')
+			E('p', { 'class': 'spinning' }, '正在保存 UCI 配置、合成三源 YAML 并调用 mihomo -t 校验（AC2100 校验约需 15-25 秒，请稍候）...'),
+			progressEl
 		]);
+
+		function pollApplyResult() {
+			const maxAttempts = 80;
+			let attempts = 0;
+			return new Promise(function (resolve, reject) {
+				function step() {
+					attempts++;
+					callApplyStatus()
+						.then(function (st) {
+							if (st && st.output) {
+								progressEl.textContent = st.output;
+							}
+							if (st && (st.state === 'ok' || st.state === 'error')) {
+								resolve({
+									ok: st.state === 'ok',
+									output: st.output || ''
+								});
+								return;
+							}
+							if (attempts >= maxAttempts) {
+								reject(new Error('校验任务超时（超过 120 秒）'));
+								return;
+							}
+							setTimeout(step, 1500);
+						})
+						.catch(function (err) {
+							if (attempts >= maxAttempts) {
+								reject(err);
+								return;
+							}
+							setTimeout(step, 1500);
+						});
+				}
+				setTimeout(step, 1500);
+			});
+		}
 
 		return self.handleSave(null)
 			.then(function () {
@@ -128,6 +175,12 @@ return view.extend({
 				return callApply(!!enableNikki);
 			})
 			.then(function (res) {
+				if (res && res.async) {
+					return pollApplyResult();
+				}
+				return res;
+			})
+			.then(function (res) {
 				ui.hideModal();
 				if (res && res.ok) {
 					ui.addNotification(null, E('div', [
@@ -136,7 +189,7 @@ return view.extend({
 					]), 'info');
 					setTimeout(function () {
 						L.resolveDefault(callStatus(), {}).then(updateStatusDom);
-					}, 5000);
+					}, 8000);
 					return L.resolveDefault(callStatus(), {}).then(updateStatusDom);
 				}
 				ui.showModal('配置校验失败（已保留原有生效配置）', [

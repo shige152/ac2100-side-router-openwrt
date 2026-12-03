@@ -3,7 +3,7 @@
 'use strict';
 
 import { cursor } from 'uci';
-import { access, popen, readfile, unlink } from 'fs';
+import { access, popen, readfile, unlink, writefile } from 'fs';
 
 function read_meminfo() {
 	const res = {
@@ -161,19 +161,48 @@ const methods = {
 	apply: {
 		args: { enable: false },
 		call: function(req) {
+			const pid_path = '/tmp/ac2100-apply.pid';
+			if (access(pid_path, 'r')) {
+				const running_pid = trim(readfile(pid_path) ?? '');
+				if (match(running_pid, /^\d+$/) && access(`/proc/${running_pid}/cmdline`, 'r')) {
+					return { ok: true, async: true, already_running: true, output: 'Validation job already running.' };
+				}
+			}
 			const enable = (req.args?.enable === true || req.args?.enable === 1 || req.args?.enable === '1');
+			writefile('/tmp/ac2100-apply.state', 'running\n');
+			writefile('/tmp/ac2100-apply.log', '[0/4] 正在启动校验任务...\n');
 			const cmd = enable
-				? '/usr/libexec/nikki-ac2100/apply.sh --enable --async-reload 2>&1'
-				: '/usr/libexec/nikki-ac2100/apply.sh --async-reload 2>&1';
+				? '( /usr/libexec/nikki-ac2100/apply.sh --enable --async-reload --job ) </dev/null >/dev/null 2>&1 &'
+				: '( /usr/libexec/nikki-ac2100/apply.sh --async-reload --job ) </dev/null >/dev/null 2>&1 &';
 			const p = popen(cmd, 'r');
 			if (!p) {
-				return { ok: false, output: 'Failed to launch apply.sh' };
+				writefile('/tmp/ac2100-apply.state', 'error\n');
+				return { ok: false, async: false, output: 'Failed to launch apply.sh' };
 			}
-			const out = trim(p.read('all') ?? '');
-			const rc = p.close();
+			p.read('all');
+			p.close();
+			return { ok: true, async: true, output: 'Validation job started.' };
+		}
+	},
+	apply_status: {
+		call: function() {
+			const state_path = '/tmp/ac2100-apply.state';
+			const log_path = '/tmp/ac2100-apply.log';
+			const pid_path = '/tmp/ac2100-apply.pid';
+			let state = access(state_path, 'r') ? trim(readfile(state_path) ?? '') : 'idle';
+			const output = access(log_path, 'r') ? trim(readfile(log_path) ?? '') : '';
+			if (state == 'running' && access(pid_path, 'r')) {
+				const pid = trim(readfile(pid_path) ?? '');
+				if (match(pid, /^\d+$/) && !access(`/proc/${pid}/cmdline`, 'r')) {
+					state = access(state_path, 'r') ? trim(readfile(state_path) ?? '') : 'error';
+					if (state == 'running') {
+						state = 'error';
+					}
+				}
+			}
 			return {
-				ok: (rc == 0),
-				output: out,
+				state: length(state) > 0 ? state : 'idle',
+				output: output,
 			};
 		}
 	},
